@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BootScreen, OfflineBanner } from '@/components/BootScreen';
 import { CrashScreen } from '@/components/CrashScreen';
 import { toast, ToastHost } from '@/components/Toast';
+import { initDownloads } from '@/downloads/engine';
 import { ExternalSheetHost } from '@/external/ExternalSheet';
 import { useBackShortcuts } from '@/hooks/useBackShortcuts';
 import { startPersistLifecycle } from '@/lib/persistLifecycle';
@@ -82,6 +83,7 @@ function Shell() {
   // The connection check doesn't need the fonts: start it right away, in parallel with them.
   useEffect(() => {
     startMonitor();
+    initDownloads();
     void checkConnection();
   }, []);
 

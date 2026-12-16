@@ -437,6 +437,7 @@ export default function Settings() {
     <Section title="دانلود" icon="download">
       <Field label="دانلودر" hint="مثل ADM یا 1DM؛ «مرورگر» یعنی مدیر دانلود سیستم">
         <Chip label="هر بار بپرس" selected={s.downloaderMode === 'ask'} onPress={() => setSetting('downloaderMode', 'ask')} />
+        <Chip label="دانلودر ویسپار" selected={s.downloaderMode === 'internal'} onPress={() => setSetting('downloaderMode', 'internal')} />
         <Chip label="مرورگر" selected={s.downloaderMode === 'system'} onPress={() => setSetting('downloaderMode', 'system')} />
         {downloaders.map((a) => (
           <Chip key={a.id} label={appLabel(a.id, a.name)} selected={s.downloaderMode === a.id} onPress={() => setSetting('downloaderMode', a.id)} />

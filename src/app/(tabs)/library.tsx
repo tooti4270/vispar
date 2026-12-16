@@ -12,6 +12,8 @@ import { openPoster, PosterCard } from '@/components/PosterCard';
 import { EmptyState } from '@/components/States';
 import { Text } from '@/components/Text';
 import { Art } from '@/components/Art';
+import { DownloadsList } from '@/downloads/DownloadsList';
+import { downloadsSupported, useDownloads } from '@/downloads/engine';
 import { useLayout } from '@/hooks/useLayout';
 import { usePageMeta } from '@/lib/pageMeta';
 import { useFocusClaim } from '@/lib/focusClaim';
@@ -21,7 +23,7 @@ import { confirm } from '@/lib/confirm';
 import { faClock, faNum } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
-type Tab = 'list' | 'continue' | 'history';
+type Tab = 'list' | 'continue' | 'history' | 'downloads';
 
 function timeAgo(ts: number) {
   const m = Math.round((Date.now() - ts) / 60000);
@@ -68,6 +70,8 @@ export default function Library() {
   const insets = useSafeAreaInsets();
   const favorites = useFavorites();
   const progress = useProgressMap();
+  const downloads = useDownloads();
+  const showDownloads = downloadsSupported();
   const [tab, setTab] = useState<Tab>('list');
   const cont = useMemo(() => continueWatching(progress), [progress]);
   const hist = useMemo(() => history(progress), [progress]);
@@ -94,6 +98,7 @@ export default function Library() {
         <Chip label={`لیست من · ${faNum(favorites.length)}`} selected={tab === 'list'} onPress={() => setTab('list')} />
         <Chip label={`ادامه‌ی تماشا · ${faNum(cont.length)}`} selected={tab === 'continue'} onPress={() => setTab('continue')} />
         <Chip label="تاریخچه" selected={tab === 'history'} onPress={() => setTab('history')} />
+        {showDownloads ? <Chip label={`دانلودها · ${faNum(downloads.length)}`} selected={tab === 'downloads'} onPress={() => setTab('downloads')} /> : null}
         <View style={{ flex: 1 }} />
         {tab === 'list' && favorites.length ? (
           <Button label="پاک کردن لیست" icon="trash" variant="ghost" onPress={async () => (await confirm('پاک کردن لیست من', 'همه‌ی موارد لیست حذف می‌شوند.', 'پاک کن')) && clearFavorites()} />
@@ -115,6 +120,23 @@ export default function Library() {
     alignSelf: 'center' as const,
   };
 
+  if (tab === 'downloads' && showDownloads) {
+    return (
+      <FlatList
+        key="downloads"
+        style={{ flex: 1, backgroundColor: colors.bg }}
+        data={[]}
+        renderItem={() => null}
+        contentContainerStyle={{ ...container, maxWidth: isWide ? 900 : undefined }}
+        ListHeaderComponent={
+          <View>
+            {header}
+            <DownloadsList />
+          </View>
+        }
+      />
+    );
+  }
   if (tab === 'list') {
     return (
       <FlatList

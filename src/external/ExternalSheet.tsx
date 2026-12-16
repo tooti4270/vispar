@@ -13,6 +13,9 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import type { ExternalApp } from './apps';
 import { appIcon, appsFor, copyLink, detectInstalled, downloadPlaylist, downloadWithSystem, openInApp, openWithSystemPlayer, shareLink, openInBrowserTab, openWithAndroidChooser, webPlatform } from './launch';
+import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
+import { toast } from '@/components/Toast';
+
 import { setSheetListener, type SheetRequest } from './sheet';
 
 function Row({
@@ -158,6 +161,22 @@ export function ExternalSheetHost() {
           <ScrollView contentContainerStyle={{ gap: 8 }}>
             {isPlayer && req.playInternal ? (
               <Row icon="play" title="پلیر ویسپار" subtitle="پخش داخل برنامه" onPress={() => pick(req.playInternal!, 'internal')} preferred={isTV} />
+            ) : null}
+            {!isPlayer && downloadsSupported() && req.internalItems?.length ? (
+              <Row
+                icon="download"
+                title="دانلود با ویسپار"
+                subtitle="داخل خود برنامه؛ در کتابخانه، بخش دانلودها"
+                badge="پیشنهادی"
+                onPress={() =>
+                  pick(() => {
+                    const added = enqueueDownloads(
+                      req.internalItems!.map((i) => ({ source: { id: 0, url: i.url, quality: i.quality, type: i.type }, title: i.title, ctx: i.ctx })),
+                    );
+                    toast(added ? 'به صف دانلود ویسپار اضافه شد' : 'این فایل از قبل در دانلودها هست', added ? 'download' : 'check');
+                  }, 'internal')
+                }
+              />
             ) : null}
             {shown.map((app, i) => (
               <Row

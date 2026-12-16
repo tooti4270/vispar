@@ -95,7 +95,7 @@ export default function SeriesScreen() {
         if (!ep) return [];
         const downloadable = ep.sources.filter((src) => !isStreamOnly(src));
         const src = pickSource(downloadable.length ? downloadable : ep.sources, batchQuality);
-        return src ? [{ source: src, title: `${show.title} · ${seasonLabel(seasonIdx)} · قسمت ${faNum(i + 1)}` }] : [];
+        return src ? [{ source: src, title: `${show.title} · ${seasonLabel(seasonIdx)} · قسمت ${faNum(i + 1)}`, ctx: ctxFor(seasonIdx, i) }] : [];
       });
 
   const startBatchDownload = () => {

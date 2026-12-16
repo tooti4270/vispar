@@ -10,6 +10,8 @@ export type SheetRequest = {
   note?: string;
   /** Multi-episode download: every item is handed to the chosen downloader, one after another. */
   batch?: { url: string; title: string }[];
+  /** Files the internal downloader can queue, with the metadata it needs. */
+  internalItems?: { url: string; title: string; quality: string; type: string; ctx?: { type: 'movie' | 'serie'; id: number; seasonIndex?: number; episodeIndex?: number } }[];
 };
 
 type Listener = (r: SheetRequest | null) => void;
