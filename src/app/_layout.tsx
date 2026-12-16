@@ -11,6 +11,7 @@ import { BootScreen, OfflineBanner } from '@/components/BootScreen';
 import { CrashScreen } from '@/components/CrashScreen';
 import { toast, ToastHost } from '@/components/Toast';
 import { initDownloads } from '@/downloads/engine';
+import { LockGate } from '@/lock/LockGate';
 import { ExternalSheetHost } from '@/external/ExternalSheet';
 import { useBackShortcuts } from '@/hooks/useBackShortcuts';
 import { startPersistLifecycle } from '@/lib/persistLifecycle';
@@ -236,6 +237,7 @@ function Shell() {
       )}
       <UpdateSheet />
       {!showBoot || effectiveNet !== 'server' ? <OtaBanner /> : null}
+      <LockGate />
       <ToastHost />
     </View>
   );

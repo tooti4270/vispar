@@ -14,6 +14,8 @@ import { toast } from '@/components/Toast';
 import { config, repoUrl } from '@/config';
 import { appsFor, detectInstalled } from '@/external/launch';
 import { useLayout } from '@/hooks/useLayout';
+import { PinPad } from '@/lock/LockGate';
+import { isValidPin, removePin, setPin, usePinSet, verifyPin } from '@/lock/store';
 import { usePageMeta } from '@/lib/pageMeta';
 import { getPermission, notificationsSupported, notifyLocal, requestPermission } from '@/notifications';
 import { checkNewContent, checkNewEpisodes } from '@/notifications/watcher';
@@ -197,6 +199,10 @@ export default function Settings() {
     detectInstalled().then(setInstalled);
   }, []);
   const installKind = useInstallKind();
+  const pinSet = usePinSet();
+  const [pinForm, setPinForm] = useState<null | 'set' | 'change' | 'remove'>(null);
+  const [pinEntry, setPinEntry] = useState('');
+  const [pinConfirm, setPinConfirm] = useState<string | null>(null);
   const canNotify = notificationsSupported();
   const phone = !isTV && !isWide;
   const cols = isTV || !isWide ? 1 : width >= 1800 ? 3 : 2;
@@ -446,6 +452,69 @@ export default function Settings() {
     </Section>
   ) : null;
 
+  const submitPin = async () => {
+    if (pinForm === 'remove') {
+      if (await verifyPin(pinEntry)) {
+        removePin();
+        setPinForm(null);
+        setPinEntry('');
+        toast('قفل برنامه برداشته شد', 'check');
+      } else toast('رمز فعلی اشتباه است', 'alert');
+      return;
+    }
+    if (pinConfirm === null) {
+      if (!isValidPin(pinEntry)) return toast('رمز باید ۴ تا ۸ رقم باشد', 'alert');
+      setPinConfirm(pinEntry);
+      setPinEntry('');
+      return;
+    }
+    if (pinEntry !== pinConfirm) {
+      setPinConfirm(null);
+      setPinEntry('');
+      return toast('دو رمز یکی نیستند؛ از اول وارد کنید', 'alert');
+    }
+    await setPin(pinEntry);
+    setPinForm(null);
+    setPinEntry('');
+    setPinConfirm(null);
+    toast('قفل برنامه فعال شد', 'check');
+  };
+
+  const security = (
+    <Section title="قفل برنامه" icon="info">
+      <Text size={13} color="muted">
+        {pinSet
+          ? 'با هر بار باز کردن برنامه یا برگشتن به آن، رمز خواسته می‌شود. این قفل برای حریم خصوصی است، نه رمزنگاری داده‌ها.'
+          : 'یک رمز ۴ تا ۸ رقمی بگذارید تا هر بار برنامه باز شد، اول رمز خواسته شود.'}
+      </Text>
+      {pinForm ? (
+        <View style={{ gap: 14, alignItems: 'center' }}>
+          <Text size={14} weight={700}>
+            {pinForm === 'remove' ? 'رمز فعلی را وارد کنید' : pinConfirm === null ? 'رمز جدید را وارد کنید' : 'رمز جدید را دوباره وارد کنید'}
+          </Text>
+          <PinPad value={pinEntry} onChange={setPinEntry} />
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button label={pinForm === 'remove' ? 'برداشتن قفل' : pinConfirm === null ? 'ادامه' : 'ثبت رمز'} disabled={pinEntry.length < 4} onPress={() => void submitPin()} />
+            <Button
+              label="لغو"
+              variant="ghost"
+              onPress={() => {
+                setPinForm(null);
+                setPinEntry('');
+                setPinConfirm(null);
+              }}
+            />
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          <Button label={pinSet ? 'تغییر رمز' : 'گذاشتن رمز'} variant="surface" onPress={() => setPinForm(pinSet ? 'change' : 'set')} />
+          {pinSet ? <Button label="برداشتن قفل" icon="trash" variant="ghost" onPress={() => setPinForm('remove')} /> : null}
+        </View>
+      )}
+    </Section>
+  );
+
   const data = (
     <Section title="داده‌ها" icon="history">
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -523,12 +592,12 @@ export default function Settings() {
 
   // Sections flow into columns by window width, so a full-screen desktop window is filled rather than
   // showing one narrow strip. Phone, tablet and TV keep a single column.
-  const all = [appearance, homeSection, notifySection, playback, subtitles, downloads, data, about];
+  const all = [appearance, homeSection, notifySection, playback, subtitles, downloads, security, data, about];
   const columns =
     cols === 3
-      ? [[appearance, notifySection], [homeSection, playback, downloads], [subtitles, data, about]]
+      ? [[appearance, notifySection], [homeSection, playback, downloads], [subtitles, security, data, about]]
       : cols === 2
-        ? [[appearance, homeSection, notifySection], [playback, subtitles, downloads, data, about]]
+        ? [[appearance, homeSection, notifySection], [playback, subtitles, downloads, security, data, about]]
         : [all];
 
   return (
