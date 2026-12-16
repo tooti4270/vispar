@@ -43,6 +43,8 @@ export type Settings = {
   heroAuto: boolean;
   /** Queue the next episode in the internal downloader while on Wi-Fi. */
   autoDownloadNextWifi: boolean;
+  /** Parallel connections per file in the internal downloader (1 = classic single connection). */
+  downloadConnections: 1 | 4 | 8 | 16;
   /** Local alert when new movies or series show up. */
   notifyNewContent: boolean;
   /** Local alert when a series in my list gets new episodes. */
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   videoFit: 'contain',
   heroAuto: true,
   autoDownloadNextWifi: false,
+  downloadConnections: 8,
   notifyNewContent: false,
   notifyEpisodes: true,
   subtitlesEnabled: true,
@@ -102,6 +105,7 @@ export function migrateSettings(saved: unknown): Settings {
   if (!isSubtitleLift(out.subtitleLift)) out.subtitleLift = DEFAULT_SETTINGS.subtitleLift;
   if (typeof out.subtitleAutoProbe !== 'boolean') out.subtitleAutoProbe = DEFAULT_SETTINGS.subtitleAutoProbe;
   if (typeof out.autoDownloadNextWifi !== 'boolean') out.autoDownloadNextWifi = DEFAULT_SETTINGS.autoDownloadNextWifi;
+  if (![1, 4, 8, 16].includes(out.downloadConnections)) out.downloadConnections = DEFAULT_SETTINGS.downloadConnections;
   return out;
 }
 
