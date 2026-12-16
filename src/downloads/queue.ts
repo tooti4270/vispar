@@ -1,3 +1,7 @@
+import type { SegmentState } from './segments';
+
+export type { SegmentState } from './segments';
+
 /** Pure helpers for the internal download queue (unit-testable, no React Native). */
 
 export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'done' | 'error';
@@ -14,6 +18,12 @@ export type DownloadItem = {
   totalBytes: number;
   /** expo-file-system resume data, so a paused download survives an app restart. */
   resumeData: string | null;
+  /** Multi-connection plan + per-segment progress; null/absent = single-connection download. */
+  segments?: SegmentState[] | null;
+  /** Smoothed live speed while downloading; cleared when paused, done or failed. */
+  speedBps?: number | null;
+  /** True while downloaded segments are being merged into the final file. */
+  merging?: boolean;
   createdAt: number;
   /** Playback context, so a finished download opens in the player with progress/next-episode. */
   ctx?: { type: 'movie' | 'serie'; id: number; seasonIndex?: number; episodeIndex?: number };
