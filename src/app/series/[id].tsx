@@ -23,6 +23,8 @@ import { copyLink } from '@/external/launch';
 import { useDragScroll } from '@/hooks/useDragScroll';
 import { useLayout } from '@/hooks/useLayout';
 import { isFinished, lastEpisodeOf, progressKey, useProgressMap } from '@/library/store';
+import { formatBytes } from '@/downloads/queue';
+import { fetchFileSize } from '@/lib/fileSize';
 import { faNum, isStreamOnly } from '@/lib/format';
 import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
@@ -52,6 +54,36 @@ export default function SeriesScreen() {
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [batchQuality, setBatchQuality] = useState<QualityPref>(() => getSettings().defaultQuality);
   const last = useMemo(() => lastEpisodeOf(progress, seriesId), [progress, seriesId]);
+
+  // Total size of the current selection, fetched lazily per file and cached; partial while
+  // some hosts have not answered (or never do), so it is labelled as a minimum then.
+  const [batchSize, setBatchSize] = useState<{ total: number; known: number; count: number } | null>(null);
+  useEffect(() => {
+    if (!selectMode || !selected.size) {
+      setBatchSize(null);
+      return;
+    }
+    let alive = true;
+    const episodes = seasons.data?.[seasonIdx]?.episodes ?? [];
+    const urls = [...selected]
+      .sort((a, b) => a - b)
+      .flatMap((i) => {
+        const ep = episodes[i];
+        if (!ep) return [];
+        const downloadable = ep.sources.filter((src) => !isStreamOnly(src));
+        const src = pickSource(downloadable.length ? downloadable : ep.sources, batchQuality);
+        return src ? [src.url] : [];
+      })
+      .slice(0, 60);
+    void Promise.all(urls.map((u) => fetchFileSize(u))).then((sizes) => {
+      if (!alive) return;
+      const known = sizes.filter((n): n is number => !!n);
+      setBatchSize({ total: known.reduce((a, b) => a + b, 0), known: known.length, count: urls.length });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selectMode, selected, batchQuality, seasonIdx, seasons.data]);
 
   // Open on the season the user was last watching.
   useEffect(() => setSeasonIdx(last?.episode?.seasonIndex ?? 0), [seriesId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -330,7 +362,9 @@ export default function SeriesScreen() {
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text size={14} weight={800} style={{ flex: 1 }}>
-              {selected.size ? `${faNum(selected.size)} قسمت انتخاب شده` : 'قسمت‌ها را انتخاب کنید'}
+              {selected.size
+                ? `${faNum(selected.size)} قسمت انتخاب شده${batchSize?.total ? ` · ${batchSize.known < batchSize.count ? 'حداقل ' : ''}${faNum(formatBytes(batchSize.total))}` : ''}`
+                : 'قسمت‌ها را انتخاب کنید'}
             </Text>
             {(['best', '1080', '720', '480'] as QualityPref[]).map((q) => (
               <Focusable
