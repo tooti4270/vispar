@@ -113,7 +113,7 @@ export function SourceList({ sources, ctx, onDone }: { sources: Source[]; ctx: P
                 size={btn}
                 onPress={() => {
                   onDone?.();
-                  download(s, ctx.title);
+                  download(s, ctx.title, { ctx });
                 }}
               />
             ) : !isTV ? (

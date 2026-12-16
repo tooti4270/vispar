@@ -7,6 +7,9 @@ import { appPlatform } from '@/lib/platform';
 import { getSettings } from '@/settings/store';
 import { isDesktopApp } from '@/update/target';
 
+import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
+import { toast } from '@/components/Toast';
+
 import { findApp } from './apps';
 import { downloadWithSystem, openInApp } from './launch';
 import { openExternalSheet } from './sheet';
@@ -77,10 +80,20 @@ export function play(source: Source, ctx: PlayContext, opts: { forceChooser?: bo
 }
 
 /** Downloads according to the user's "downloader" setting. */
-export function download(source: Source, title: string, opts: { forceChooser?: boolean } = {}) {
+export function download(source: Source, title: string, opts: { forceChooser?: boolean; ctx?: PlayContext } = {}) {
   const mode = getSettings().downloaderMode;
-  if (opts.forceChooser || mode === 'ask') {
-    openExternalSheet({ kind: 'downloader', url: source.url, title });
+  if (!opts.forceChooser && mode === 'internal' && downloadsSupported()) {
+    const added = enqueueDownloads([{ source, title, ctx: opts.ctx }]);
+    toast(added ? 'به صف دانلود ویسپار اضافه شد' : 'این فایل از قبل در دانلودها هست', added ? 'download' : 'check');
+    return;
+  }
+  if (opts.forceChooser || mode === 'ask' || mode === 'internal') {
+    openExternalSheet({
+      kind: 'downloader',
+      url: source.url,
+      title,
+      internalItems: [{ url: source.url, title, quality: source.quality, type: source.type, ctx: opts.ctx }],
+    });
     return;
   }
   const app = mode !== 'system' ? findApp(mode) : null;
@@ -92,15 +105,21 @@ export function download(source: Source, title: string, opts: { forceChooser?: b
 }
 
 /** Downloads several files with the user's downloader, one after another so they queue up. */
-export async function downloadMany(items: { source: Source; title: string }[]) {
+export async function downloadMany(items: { source: Source; title: string; ctx?: PlayContext }[]) {
   if (!items.length) return;
   const mode = getSettings().downloaderMode;
-  if (mode === 'ask') {
+  if (mode === 'internal' && downloadsSupported()) {
+    const added = enqueueDownloads(items);
+    toast(added ? `${added} قسمت به صف دانلود ویسپار اضافه شد` : 'این قسمت‌ها از قبل در دانلودها هستند', added ? 'download' : 'check');
+    return;
+  }
+  if (mode === 'ask' || mode === 'internal') {
     openExternalSheet({
       kind: 'downloader',
       url: items[0].source.url,
       title: `${items.length} قسمت`,
       batch: items.map((i) => ({ url: i.source.url, title: i.title })),
+      internalItems: items.map((i) => ({ url: i.source.url, title: i.title, quality: i.source.quality, type: i.source.type, ctx: i.ctx })),
     });
     return;
   }

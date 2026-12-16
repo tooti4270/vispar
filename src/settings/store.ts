@@ -12,7 +12,7 @@ export type SubtitleLanguage = 'auto' | 'fa' | 'en';
 
 /** 'internal' = Vispar's player, 'ask' = show the chooser every time, otherwise an external app id. */
 export type PlayerMode = 'internal' | 'ask' | (string & {});
-/** 'ask' = chooser, 'system' = browser / system download manager, otherwise an external app id. */
+/** 'ask' = chooser, 'internal' = Vispar's own queue, 'system' = browser / system download manager, otherwise an external app id. */
 export type DownloaderMode = 'ask' | 'system' | (string & {});
 
 export type HomeSections = {
