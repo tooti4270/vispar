@@ -449,6 +449,12 @@ export default function Settings() {
           <Chip key={a.id} label={appLabel(a.id, a.name)} selected={s.downloaderMode === a.id} onPress={() => setSetting('downloaderMode', a.id)} />
         ))}
       </Field>
+      <Toggle
+        label="دانلود خودکار قسمت بعد روی وای‌فای"
+        hint="وقتی قسمتی را پخش می‌کنید و روی وای‌فای هستید، قسمت بعد با کیفیت پیش‌فرض به صف دانلود ویسپار اضافه می‌شود"
+        value={s.autoDownloadNextWifi}
+        onChange={(v) => setSetting('autoDownloadNextWifi', v)}
+      />
     </Section>
   ) : null;
 

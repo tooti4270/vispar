@@ -18,6 +18,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NotFound } from '@/components/NotFound';
 import { Text } from '@/components/Text';
 import { toast } from '@/components/Toast';
+import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
 import { download, playInternal } from '@/external/actions';
 import { copyLink } from '@/external/launch';
 import * as Clipboard from 'expo-clipboard';
@@ -387,6 +388,40 @@ export default function PlayerScreen() {
     }
     playInternal(src, ctx.next.ctx, true);
   }, [ctx.next]);
+  // Auto-download the next episode on Wi-Fi (opt-in setting, off by default). Runs once per
+  // episode, only while actually playing, and the queue de-duplicates by URL.
+  const autoDownloadedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ctx.next || !isPlaying || !downloadsSupported()) return;
+    if (!getSettings().autoDownloadNextWifi) return;
+    const episodeKey = `${type}:${id}:${sIdx}:${eIdx}`;
+    if (autoDownloadedFor.current === episodeKey) return;
+    let alive = true;
+    void (async () => {
+      try {
+        // Lazy require: expo-network has no role on web, where downloads are unsupported anyway.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Network = require('expo-network') as typeof import('expo-network');
+        const state = await Network.getNetworkStateAsync();
+        if (!alive || state.type !== Network.NetworkStateType.WIFI) return;
+        // Only now mark it handled: starting on mobile data and joining Wi-Fi later should
+        // still get its chance on the next play/pause cycle.
+        if (autoDownloadedFor.current === episodeKey) return;
+        autoDownloadedFor.current = episodeKey;
+        const downloadable = ctx.next!.sources.filter((src) => !isStreamOnly(src));
+        const src = pickSource(downloadable.length ? downloadable : ctx.next!.sources, getSettings().defaultQuality);
+        if (!src || isStreamOnly(src)) return;
+        const added = enqueueDownloads([{ source: src, title: `${title} · ${ctx.next!.label}`, ctx: ctx.next!.ctx }]);
+        if (added) toast('قسمت بعد روی وای‌فای به صف دانلود اضافه شد', 'download');
+      } catch {
+        // Network state is best-effort; never interrupt playback for it.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [ctx.next, isPlaying, type, id, sIdx, eIdx, title]);
+
   useEventListener(player, 'playToEnd', () => {
     // An empty player reports the end at once: "continue watching" opens the player before its URL is
     // resolved, and the end screen then covered the film, its controls and the resume prompt (#86).
