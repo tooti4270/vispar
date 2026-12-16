@@ -9,7 +9,18 @@ import { confirm } from '@/lib/confirm';
 import { faNum } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
-import { downloadProgress, formatBytes, pauseDownload, removeDownload, resumeDownload, useDownloads, type DownloadItem } from './engine';
+import {
+  downloadProgress,
+  etaSeconds,
+  formatBytes,
+  formatEta,
+  formatSpeed,
+  pauseDownload,
+  removeDownload,
+  resumeDownload,
+  useDownloads,
+  type DownloadItem,
+} from './engine';
 
 const STATUS_LABEL: Record<DownloadItem['status'], string> = {
   queued: 'در صف',
@@ -59,6 +70,8 @@ function DownloadRow({ item }: { item: DownloadItem }) {
   const pct = downloadProgress(item);
   const size = item.totalBytes ? formatBytes(item.totalBytes) : '';
   const doneSize = item.downloadedBytes ? formatBytes(item.downloadedBytes) : '';
+  const speed = item.status === 'downloading' && !item.merging && item.speedBps ? formatSpeed(item.speedBps) : '';
+  const eta = speed ? formatEta(etaSeconds(item.downloadedBytes, item.totalBytes, item.speedBps ?? null)) : '';
   return (
     <View style={{ gap: 8, padding: 12, borderRadius: 16, backgroundColor: colors.surface }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -68,10 +81,12 @@ function DownloadRow({ item }: { item: DownloadItem }) {
           </Text>
           <Text size={12} color="muted" numberOfLines={1}>
             {[
-              STATUS_LABEL[item.status],
+              item.merging && item.status === 'downloading' ? 'در حال چسباندن تیکه‌ها' : STATUS_LABEL[item.status],
               item.quality || null,
               pct !== null && item.status !== 'done' ? `${faNum(Math.round(pct * 100))}٪` : null,
               item.status === 'done' ? size || null : doneSize && size ? `${faNum(doneSize)} از ${faNum(size)}` : size ? faNum(size) : null,
+              speed ? faNum(speed) : null,
+              eta ? faNum(eta) : null,
             ]
               .filter(Boolean)
               .join(' · ')}

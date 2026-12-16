@@ -449,6 +449,16 @@ export default function Settings() {
           <Chip key={a.id} label={appLabel(a.id, a.name)} selected={s.downloaderMode === a.id} onPress={() => setSetting('downloaderMode', a.id)} />
         ))}
       </Field>
+      <Field label="سرعت دانلود ویسپار" hint="برای دانلودهای جدید؛ فایل با چند اتصال همزمان دانلود می‌شود و اتصال بیشتر یعنی سرعت بیشتر، اگر سرور قبول کند">
+        {([1, 4, 8, 16] as const).map((n) => (
+          <Chip
+            key={n}
+            label={n === 1 ? 'معمولی' : `${faNum(n)} اتصال`}
+            selected={s.downloadConnections === n}
+            onPress={() => setSetting('downloadConnections', n)}
+          />
+        ))}
+      </Field>
       <Toggle
         label="دانلود خودکار قسمت بعد روی وای‌فای"
         hint="وقتی قسمتی را پخش می‌کنید و روی وای‌فای هستید، قسمت بعد با کیفیت پیش‌فرض به صف دانلود ویسپار اضافه می‌شود"
