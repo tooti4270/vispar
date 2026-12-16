@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: [mobile, tv]
-        abi: [universal, x86_64]
+        abi: [universal]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
