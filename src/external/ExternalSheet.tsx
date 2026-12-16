@@ -109,6 +109,15 @@ export function ExternalSheetHost() {
     fn();
   };
 
+  // Multi-episode download: hand every file to the chosen app, one after another.
+  const batch = req.batch;
+  const runBatch = (fn: (url: string, title: string) => void) => async () => {
+    for (const item of batch ?? [{ url: req.url, title: req.title }]) {
+      fn(item.url, item.title);
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  };
+
   const centered = isWide || isTV;
   return (
     <Modal visible transparent animationType={centered ? 'fade' : 'slide'} onRequestClose={close} statusBarTranslucent>
@@ -160,7 +169,7 @@ export function ExternalSheetHost() {
                 title={app.name}
                 badge={installed.has(app.id) ? 'نصب‌شده' : undefined}
                 subtitle={Platform.OS === 'android' && !installed.has(app.id) ? 'نصب نیست؛ صفحه‌ی دانلودش باز می‌شود' : undefined}
-                onPress={() => pick(() => openInApp(app, req.url, req.title), app.id)}
+                onPress={() => pick(runBatch((url, title) => openInApp(app, url, title)), app.id)}
               />
             ))}
             {isPlayer && Platform.OS === 'web' && webPlatform() === 'android' ? (
@@ -186,11 +195,11 @@ export function ExternalSheetHost() {
                 icon="globe"
                 title={Platform.OS === 'web' ? 'دانلود با مرورگر' : 'مرورگر / مدیر دانلود سیستم'}
                 subtitle={Platform.OS === 'web' ? 'IDM و FDM هم دانلود مرورگر را می‌گیرند' : undefined}
-                onPress={() => pick(() => downloadWithSystem(req.url, req.title), 'system')}
+                onPress={() => pick(runBatch((url, title) => downloadWithSystem(url, title)), 'system')}
               />
             ) : null}
-            {Platform.OS !== 'web' ? <Row icon="share" title="اشتراک‌گذاری لینک" subtitle="ارسال به هر برنامه‌ای" onPress={() => pick(() => shareLink(req.url, req.title))} /> : null}
-            <Row icon="check" title="کپی لینک" subtitle={Platform.OS === 'web' ? 'برای JDownloader یا IDM' : undefined} onPress={() => pick(() => copyLink(req.url))} />
+            {Platform.OS !== 'web' ? <Row icon="share" title="اشتراک‌گذاری لینک" subtitle="ارسال به هر برنامه‌ای" onPress={() => pick(() => shareLink(batch ? batch.map((b) => b.url).join('\n') : req.url, req.title))} /> : null}
+            <Row icon="check" title={batch ? 'کپی همه‌ی لینک‌ها' : 'کپی لینک'} subtitle={Platform.OS === 'web' ? 'برای JDownloader یا IDM' : undefined} onPress={() => pick(() => copyLink(batch ? batch.map((b) => b.url).join('\n') : req.url))} />
           </ScrollView>
           {Platform.OS === 'web' ? (
             <Text size={11} color="muted">

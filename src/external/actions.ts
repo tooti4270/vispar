@@ -90,3 +90,23 @@ export function download(source: Source, title: string, opts: { forceChooser?: b
   }
   downloadWithSystem(source.url, title);
 }
+
+/** Downloads several files with the user's downloader, one after another so they queue up. */
+export async function downloadMany(items: { source: Source; title: string }[]) {
+  if (!items.length) return;
+  const mode = getSettings().downloaderMode;
+  if (mode === 'ask') {
+    openExternalSheet({
+      kind: 'downloader',
+      url: items[0].source.url,
+      title: `${items.length} قسمت`,
+      batch: items.map((i) => ({ url: i.source.url, title: i.title })),
+    });
+    return;
+  }
+  for (const item of items) {
+    download(item.source, item.title);
+    // Give the downloader a moment to take each file before the next intent arrives.
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
