@@ -25,3 +25,16 @@ export function diffEpisodes(previous: EpisodeCounts, current: Record<number, nu
 export function countEpisodes(seasons: { episodes: unknown[] }[]): number {
   return seasons.reduce((n, s) => n + s.episodes.length, 0);
 }
+
+/**
+ * A rotating window over the followed series: each check covers `size` of them and the next
+ * check continues where it left off, so a long list is fully covered over a few checks instead
+ * of only its first entries ever being looked at.
+ */
+export function rotatingWindow<T>(items: T[], cursor: number, size: number): { batch: T[]; nextCursor: number } {
+  if (!items.length || size <= 0) return { batch: [], nextCursor: 0 };
+  if (items.length <= size) return { batch: items, nextCursor: 0 };
+  const start = ((cursor % items.length) + items.length) % items.length;
+  const batch = Array.from({ length: size }, (_, i) => items[(start + i) % items.length]);
+  return { batch, nextCursor: (start + size) % items.length };
+}

@@ -8,9 +8,9 @@ import { createPersistedStore } from '@/lib/persist';
 import { settingsStore } from '@/settings/store';
 
 import { notifyLocal } from '.';
-import { countEpisodes, diffEpisodes, type EpisodeCounts } from './episodes';
+import { countEpisodes, diffEpisodes, rotatingWindow, type EpisodeCounts } from './episodes';
 
-type Seen = { movie: number[]; serie: number[]; lastCheck: number; seeded: boolean; episodes: EpisodeCounts; lastEpisodeCheck: number };
+type Seen = { movie: number[]; serie: number[]; lastCheck: number; seeded: boolean; episodes: EpisodeCounts; lastEpisodeCheck: number; episodeCursor?: number };
 
 const seenStore = createPersistedStore<Seen>('vispar.notify', { movie: [], serie: [], lastCheck: 0, seeded: false, episodes: {}, lastEpisodeCheck: 0 });
 
@@ -70,7 +70,8 @@ const MAX_WATCHED = 8;
 
 /**
  * Tells the user when a series in "my list" (or one they are watching) gets new episodes.
- * Only the first few series are checked each time, and the first look just records the count.
+ * A few series are checked each time, rotating through the whole list, and the first look
+ * at a series just records its count.
  */
 export async function checkNewEpisodes(force = false): Promise<number> {
   await Promise.all([seenStore.ready, settingsStore.ready, libraryStore.ready]);
@@ -82,7 +83,7 @@ export async function checkNewEpisodes(force = false): Promise<number> {
   const ids = new Map<number, string>();
   for (const f of lib.favorites) if (f.poster.type === 'serie') ids.set(f.poster.id, f.poster.title);
   for (const p of Object.values(lib.progress)) if (p.poster.type === 'serie' && !ids.has(p.poster.id)) ids.set(p.poster.id, p.poster.title);
-  const watched = [...ids.entries()].slice(0, MAX_WATCHED);
+  const { batch: watched, nextCursor } = rotatingWindow([...ids.entries()], seen.episodeCursor ?? 0, MAX_WATCHED);
   if (!watched.length) return 0;
 
   const counts: Record<number, number> = {};
@@ -96,7 +97,7 @@ export async function checkNewEpisodes(force = false): Promise<number> {
     }),
   );
   const { fresh, next } = diffEpisodes(seen.episodes ?? {}, counts);
-  seenStore.set({ ...seenStore.get(), episodes: next, lastEpisodeCheck: Date.now() });
+  seenStore.set({ ...seenStore.get(), episodes: next, lastEpisodeCheck: Date.now(), episodeCursor: nextCursor });
 
   for (const f of fresh) {
     const title = ids.get(f.id) ?? 'سریال';

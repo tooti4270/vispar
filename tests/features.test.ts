@@ -227,3 +227,18 @@ describe('shortQuality', () => {
     expect(shortQuality(undefined)).toBe('');
   });
 });
+
+import { rotatingWindow } from '@/notifications/episodes';
+describe('episode notification rotation', () => {
+  it('covers the whole list over successive checks', () => {
+    const items = [1, 2, 3, 4, 5];
+    const a = rotatingWindow(items, 0, 2);
+    const b = rotatingWindow(items, a.nextCursor, 2);
+    const c = rotatingWindow(items, b.nextCursor, 2);
+    expect(a.batch).toEqual([1, 2]);
+    expect(b.batch).toEqual([3, 4]);
+    expect(c.batch).toEqual([5, 1]);
+    expect(rotatingWindow([1], 5, 8)).toEqual({ batch: [1], nextCursor: 0 });
+    expect(rotatingWindow([], 3, 8)).toEqual({ batch: [], nextCursor: 0 });
+  });
+});
