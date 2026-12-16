@@ -52,6 +52,8 @@ export type SubtitleState = {
   setSidecarOff: () => void;
   /** Load a specific URL the user supplied, and remember it for this title. */
   loadFromUrl: (url: string) => Promise<boolean>;
+  /** Show already-parsed cues (online search) and remember where they came from. */
+  loadCues: (cues: Cue[], url: string) => void;
   /** Try the conventional sidecar names next to the video. */
   probe: () => void;
   setOffset: (offsetMs: number) => void;
@@ -375,6 +377,15 @@ export function useSubtitles(options: {
     [key, showCues],
   );
 
+  const loadCues = useCallback(
+    (next: Cue[], url: string) => {
+      request.current++;
+      showCues(next, url);
+      if (key) setSubtitleChoice(key, { url, off: false });
+    },
+    [key, showCues],
+  );
+
   /**
    * Sidecar discovery. Skipped when the file is known to have burned-in subtitles (overlaying text
    * would double it), when an embedded track covers the case, and until the tracks are known.
@@ -449,6 +460,7 @@ export function useSubtitles(options: {
     selectTrack,
     setSidecarOff,
     loadFromUrl,
+    loadCues,
     probe,
     setOffset,
     turnOn,

@@ -36,6 +36,7 @@ import { usePlayContext } from '@/player/usePlayContext';
 import { observeWebVideoError, type WebVideoLike } from '@/player/webVideoError';
 import { SubtitleOverlay } from '@/components/SubtitleOverlay';
 import { useSubtitles } from '@/hooks/useSubtitles';
+import { downloadOnlineSubtitle, searchPersianSubtitles, type OnlineSubtitle } from '@/lib/subtitles/opensubtitles';
 import { subtitleHint } from '@/lib/subtitles/parse';
 import { subtitleKey } from '@/lib/subtitles/store';
 import { isPersianTrack, subtitleLinkFrom } from '@/lib/subtitles/tracks';
@@ -50,7 +51,7 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const FIT_NEXT = { contain: 'cover', cover: 'fill', fill: 'contain' } as const;
 const FIT_LABEL = { contain: 'اصلی', cover: 'پر کردن', fill: 'کشیده' } as const;
-type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle';
+type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle' | 'subSearch';
 
 const SUB_SIZES: [SubtitleSize, string][] = [
   ['sm', 'کوچک'],
@@ -261,6 +262,19 @@ export default function PlayerScreen() {
     title,
     player,
   });
+  const [onlineSubs, setOnlineSubs] = useState<OnlineSubtitle[] | 'loading' | 'none'>([]);
+  const searchOnlineSubs = async () => {
+    setMenu('subSearch');
+    setOnlineSubs('loading');
+    const year = ctx.poster && 'year' in ctx.poster ? ctx.poster.year : undefined;
+    const results = await searchPersianSubtitles(
+      title,
+      year || undefined,
+      ctx.episode ? ctx.episode.seasonIndex + 1 : undefined,
+      ctx.episode ? ctx.episode.episodeIndex + 1 : undefined,
+    );
+    setOnlineSubs(results.length ? results : 'none');
+  };
   /** Short label for the control bar: what the subtitle button currently shows. */
   const activeTrackInfo = subs.tracks.find((t) => t.id === subs.activeTrack);
   const subtitleLabel =
@@ -711,6 +725,12 @@ export default function PlayerScreen() {
                       <MenuRow key="none" label="زیرنویسی پیدا نشد" sub="لینک فایل ‎.srt یا ‎.vtt را کپی کنید و «چسباندن لینک زیرنویس» را بزنید" onPress={() => setMenu(null)} />
                     ),
                     <MenuRow
+                      key="search-online"
+                      label="جستجوی زیرنویس فارسی"
+                      sub="از OpenSubtitles، بدون نیاز به حساب"
+                      onPress={() => void searchOnlineSubs()}
+                    />,
+                    <MenuRow
                       key="paste"
                       label="چسباندن لینک زیرنویس"
                       sub="لینک ‎.srt یا ‎.vtt از کلیپ‌بورد"
@@ -768,6 +788,30 @@ export default function PlayerScreen() {
                     ...SUBTITLE_LIFTS.map((v) => (
                       <MenuRow key={`lift-${v}`} label={liftLabel(v)} selected={subtitleLift === v} onPress={() => setSetting('subtitleLift', v)} />
                     )),
+                  ]
+                : menu === 'subSearch'
+                ? [
+                    <MenuRow key="back" label="بازگشت به زیرنویس" onPress={() => setMenu('subtitles')} />,
+                    ...(onlineSubs === 'loading'
+                      ? [<MenuRow key="loading" label="در حال جستجوی زیرنویس فارسی…" onPress={() => {}} />]
+                      : onlineSubs === 'none'
+                        ? [<MenuRow key="none" label="زیرنویس فارسی پیدا نشد" sub="می‌توانید لینک .srt را بچسبانید" onPress={() => setMenu('subtitles')} />]
+                        : onlineSubs.map((sub) => (
+                            <MenuRow
+                              key={sub.id}
+                              label={sub.fileName}
+                              sub={`${faNum(sub.downloads)} بار دانلود شده`}
+                              onPress={async () => {
+                                setMenu(null);
+                                toast('در حال بارگذاری زیرنویس…', 'subtitles');
+                                const cues = await downloadOnlineSubtitle(sub);
+                                if (cues) {
+                                  subs.loadCues(cues, sub.downloadUrl);
+                                  toast('زیرنویس فارسی اضافه شد', 'check');
+                                } else toast('این زیرنویس قابل خواندن نبود', 'alert');
+                              }}
+                            />
+                          ))),
                   ]
                 : menu === 'quality'
                 ? sources.map((s) => (
