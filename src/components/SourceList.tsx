@@ -4,7 +4,9 @@ import type { Source } from '@/api/types';
 import { download, play, type PlayContext } from '@/external/actions';
 import { useLayout } from '@/hooks/useLayout';
 import { canPlayInApp } from '@/lib/containers';
-import { isStreamOnly, qualityLabel, shortQuality } from '@/lib/format';
+import { formatBytes } from '@/downloads/queue';
+import { useFileSize } from '@/lib/fileSize';
+import { faNum, isStreamOnly, qualityLabel, shortQuality } from '@/lib/format';
 import { appPlatform } from '@/lib/platform';
 import { pickSource, sortSources } from '@/lib/sources';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -35,6 +37,13 @@ function SquareButton({ icon, label, onPress, primary, size = 44 }: { icon: Icon
       <Icon name={icon} size={icon === 'play' ? 14 : 18} color={primary ? colors.onAccent : colors.text} />
     </Focusable>
   );
+}
+
+/** Lazily fetched file size for one row; renders nothing until the host answers. */
+function SizeText({ url }: { url: string }) {
+  const size = useFileSize(url);
+  if (!size) return null;
+  return <> · {faNum(formatBytes(size))}</>;
 }
 
 /** One row per source: quality, label, play, "play with…" and (for files) download. */
@@ -85,6 +94,7 @@ export function SourceList({ sources, ctx, onDone }: { sources: Source[]; ctx: P
               </Text>
               <Text size={12} color="muted">
                 {[s.type.toUpperCase(), best ? 'پیشنهادی' : null, stream ? 'فقط پخش آنلاین' : null, external ? 'فقط با پلیر دیگر' : null].filter(Boolean).join(' · ')}
+                {!stream ? <SizeText url={s.url} /> : null}
               </Text>
             </View>
             <SquareButton
