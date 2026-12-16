@@ -1,6 +1,7 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { posterPageMeta, usePageMeta } from '@/lib/pageMeta';
 import { usePoster, useSeasons } from '@/api/hooks';
@@ -17,14 +18,15 @@ import { QualitySheet } from '@/components/QualitySheet';
 import { ErrorState, Skeleton } from '@/components/States';
 import { Text } from '@/components/Text';
 import { toast } from '@/components/Toast';
-import { play, type PlayContext } from '@/external/actions';
+import { downloadMany, play, type PlayContext } from '@/external/actions';
+import { copyLink } from '@/external/launch';
 import { useDragScroll } from '@/hooks/useDragScroll';
 import { useLayout } from '@/hooks/useLayout';
 import { isFinished, lastEpisodeOf, progressKey, useProgressMap } from '@/library/store';
-import { faNum } from '@/lib/format';
+import { faNum, isStreamOnly } from '@/lib/format';
 import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
-import { getSettings } from '@/settings/store';
+import { getSettings, type QualityPref } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
 
 export default function SeriesScreen() {
@@ -44,6 +46,11 @@ export default function SeriesScreen() {
   const progress = useProgressMap();
   const [seasonIdx, setSeasonIdx] = useState(0);
   const [picked, setPicked] = useState<{ episode: Episode; s: number; e: number } | null>(null);
+  const insets = useSafeAreaInsets();
+  // Multi-episode download: selection mode over the current season's episodes.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [batchQuality, setBatchQuality] = useState<QualityPref>(() => getSettings().defaultQuality);
   const last = useMemo(() => lastEpisodeOf(progress, seriesId), [progress, seriesId]);
 
   // Open on the season the user was last watching.
@@ -71,6 +78,38 @@ export default function SeriesScreen() {
     play(src, ctxFor(s, e));
   };
 
+  const toggleSelected = (i: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+
+  /** The chosen episodes with a downloadable (non-HLS) source at the batch quality. */
+  const batchItems = () =>
+    [...selected]
+      .sort((a, b) => a - b)
+      .flatMap((i) => {
+        const ep = list[seasonIdx]?.episodes[i];
+        if (!ep) return [];
+        const downloadable = ep.sources.filter((src) => !isStreamOnly(src));
+        const src = pickSource(downloadable.length ? downloadable : ep.sources, batchQuality);
+        return src ? [{ source: src, title: `${show.title} · ${seasonLabel(seasonIdx)} · قسمت ${faNum(i + 1)}` }] : [];
+      });
+
+  const startBatchDownload = () => {
+    const items = batchItems();
+    if (!items.length) {
+      toast('برای قسمت‌های انتخاب‌شده لینک دانلودی نیست', 'alert');
+      return;
+    }
+    if (items.length < selected.size) toast(`برای ${faNum(selected.size - items.length)} قسمت لینک دانلود نبود`, 'alert');
+    downloadMany(items);
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
   // Primary action: continue the last episode (or the next one if it was finished), else S1E1.
   let target: { s: number; e: number; label: string } | null = null;
   if (last?.episode && list.length) {
@@ -92,7 +131,7 @@ export default function SeriesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
     <DetailTopNav />
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: 48 }} onScroll={scrim.onScroll} scrollEventThrottle={32}>
+    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: selectMode ? 190 : 48 }} onScroll={scrim.onScroll} scrollEventThrottle={32}>
       <DetailHeader
         poster={show}
         extraMeta={extraMeta}
@@ -136,7 +175,7 @@ export default function SeriesScreen() {
                   return (
                     <Focusable
                       key={s.id || i}
-                      onPress={() => setSeasonIdx(i)}
+                      onPress={() => { setSeasonIdx(i); setSelected(new Set()); }}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: active }}
                       ringRadius={12}
@@ -151,14 +190,51 @@ export default function SeriesScreen() {
               </View>
             </ScrollView>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text size={16} weight={800} accessibilityRole="header">
                 قسمت‌ها
               </Text>
-              <Text size={12} color="muted">
-                {faNum(season?.episodes.length ?? 0)} قسمت
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text size={12} color="muted">
+                  {faNum(season?.episodes.length ?? 0)} قسمت
+                </Text>
+                {!isTV ? (
+                  <Focusable
+                    onPress={() => {
+                      setSelectMode((v) => !v);
+                      setSelected(new Set());
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={selectMode ? 'لغو انتخاب' : 'دانلود چندتایی'}
+                    ringRadius={12}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 12, borderRadius: 12, backgroundColor: selectMode ? colors.accentSoft : colors.surface, borderWidth: 1, borderColor: colors.line }}
+                  >
+                    <Icon name={selectMode ? 'close' : 'download'} size={15} color={selectMode ? 'accentText' : 'text2'} />
+                    <Text size={13} weight={700} color={selectMode ? 'accentText' : 'text2'}>
+                      {selectMode ? 'لغو' : 'دانلود چندتایی'}
+                    </Text>
+                  </Focusable>
+                ) : null}
+              </View>
             </View>
+
+            {selectMode ? (
+              <Focusable
+                onPress={() =>
+                  setSelected((prev) =>
+                    prev.size === (season?.episodes.length ?? 0) ? new Set() : new Set((season?.episodes ?? []).map((_, i) => i)),
+                  )
+                }
+                accessibilityRole="button"
+                accessibilityLabel="انتخاب همه‌ی قسمت‌های این فصل"
+                ringRadius={12}
+                style={{ alignSelf: 'flex-start', height: 36, paddingHorizontal: 12, borderRadius: 12, justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}
+              >
+                <Text size={13} weight={700} color="text2">
+                  {selected.size === (season?.episodes.length ?? 0) && selected.size > 0 ? 'برداشتن انتخاب همه' : 'انتخاب همه‌ی فصل'}
+                </Text>
+              </Focusable>
+            ) : null}
 
             <View style={{ gap: 14, flexDirection: twoCols ? 'row' : 'column', flexWrap: 'wrap' }}>
               {(season?.episodes ?? []).map((ep, i) => {
@@ -171,12 +247,29 @@ export default function SeriesScreen() {
                   // button read as one item.
                   <View key={ep.id || i} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, width: epWidth ?? '100%', padding: 8, borderRadius: 16, backgroundColor: colors.surface }}>
                     <Focusable
-                      onPress={() => playEpisode(seasonIdx, i)}
+                      onPress={() => (selectMode ? toggleSelected(i) : playEpisode(seasonIdx, i))}
                       accessibilityRole="button"
                       accessibilityLabel={`پخش قسمت ${faNum(i + 1)}، ${ep.title}${done ? '، دیده شده' : ''}`}
                       ringRadius={12}
                       style={{ flex: 1, flexDirection: 'row', gap: 12 }}
                     >
+                      {selectMode ? (
+                        <View
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 8,
+                            alignSelf: 'center',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: selected.has(i) ? colors.accent : 'transparent',
+                            borderWidth: 2,
+                            borderColor: selected.has(i) ? colors.accent : colors.lineStrong,
+                          }}
+                        >
+                          {selected.has(i) ? <Icon name="check" size={15} color={colors.onAccent} /> : null}
+                        </View>
+                      ) : null}
                       <Art uri={ep.image || show.cover} seed={show.id + i} radius={12} style={{ width: epArtW, height: Math.round(epArtW * 0.5735), alignItems: 'center', justifyContent: 'center' }}>
                         <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(8,8,12,0.65)', alignItems: 'center', justifyContent: 'center' }}>
                           <Icon name={done ? 'check' : 'play'} size={done ? 16 : 13} color="#F4F1EA" />
@@ -200,6 +293,7 @@ export default function SeriesScreen() {
                         </Text>
                       </View>
                     </Focusable>
+                    {!selectMode ? (
                     <Focusable
                       onPress={() => setPicked({ episode: ep, s: seasonIdx, e: i })}
                       accessibilityRole="button"
@@ -209,6 +303,7 @@ export default function SeriesScreen() {
                     >
                       <Icon name="more" size={20} color="muted" />
                     </Focusable>
+                    ) : null}
                   </View>
                 );
               })}
@@ -216,6 +311,66 @@ export default function SeriesScreen() {
           </View>
         )}
       </DetailHeader>
+
+      {selectMode ? (
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 12 + insets.bottom,
+            gap: 10,
+            backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderTopColor: colors.line,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text size={14} weight={800} style={{ flex: 1 }}>
+              {selected.size ? `${faNum(selected.size)} قسمت انتخاب شده` : 'قسمت‌ها را انتخاب کنید'}
+            </Text>
+            {(['best', '1080', '720', '480'] as QualityPref[]).map((q) => (
+              <Focusable
+                key={q}
+                onPress={() => setBatchQuality(q)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: batchQuality === q }}
+                accessibilityLabel={q === 'best' ? 'بهترین کیفیت' : `کیفیت ${faNum(q)}`}
+                ringRadius={10}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 10,
+                  borderRadius: 10,
+                  justifyContent: 'center',
+                  backgroundColor: batchQuality === q ? colors.chipActiveBg : colors.surface2,
+                }}
+              >
+                <Text size={13} weight={700} color={batchQuality === q ? colors.chipActiveText : 'text2'}>
+                  {q === 'best' ? 'بهترین' : faNum(q)}
+                </Text>
+              </Focusable>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button
+              label="کپی همه‌ی لینک‌ها"
+              icon="link"
+              variant="surface"
+              disabled={!selected.size}
+              style={{ flex: 1 }}
+              onPress={() => {
+                const items = batchItems();
+                if (items.length) copyLink(items.map((i) => i.source.url).join('\n'));
+                else toast('برای قسمت‌های انتخاب‌شده لینک دانلودی نیست', 'alert');
+              }}
+            />
+            <Button label="دانلود" icon="download" disabled={!selected.size} style={{ flex: 1 }} onPress={startBatchDownload} />
+          </View>
+        </View>
+      ) : null}
 
       <QualitySheet
         visible={!!picked}

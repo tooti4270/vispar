@@ -8,6 +8,8 @@ export type SheetRequest = {
   playInternal?: () => void;
   /** Shown under the title, e.g. why the built-in player is not offered for this file. */
   note?: string;
+  /** Multi-episode download: every item is handed to the chosen downloader, one after another. */
+  batch?: { url: string; title: string }[];
 };
 
 type Listener = (r: SheetRequest | null) => void;
