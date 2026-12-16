@@ -32,6 +32,7 @@ import { canPlayInApp, containerLabel, containerOf, likelyUnsupportedOn } from '
 import { appPlatform } from '@/lib/platform';
 import { pickSource, sortSources } from '@/lib/sources';
 import { SeekBar } from '@/player/SeekBar';
+import { shouldShowSkipIntro, SKIP_INTRO_SECONDS } from '@/player/skipIntro';
 import { usePlayContext } from '@/player/usePlayContext';
 import { observeWebVideoError, type WebVideoLike } from '@/player/webVideoError';
 import { SubtitleOverlay } from '@/components/SubtitleOverlay';
@@ -658,6 +659,36 @@ export default function PlayerScreen() {
             </View>
           </LinearGradient>
         </View>
+      ) : null}
+
+      {/* Skip intro: shown over the opening minutes, above the control bar, even when the
+          rest of the controls have hidden themselves. */}
+      {shouldShowSkipIntro(currentTime, duration) && !ended && effectiveStatus !== 'error' && !blocked ? (
+        <Focusable
+          onPress={() => seekBy(SKIP_INTRO_SECONDS)}
+          accessibilityRole="button"
+          accessibilityLabel="رد کردن تیتراژ"
+          ringRadius={14}
+          style={{
+            position: 'absolute',
+            bottom: bottom + (visible ? 128 : 36),
+            [isWeb || isWide ? 'right' : 'left']: side,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            height: 46,
+            paddingHorizontal: 16,
+            borderRadius: 14,
+            backgroundColor: 'rgba(17,17,24,0.92)',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.25)',
+          }}
+        >
+          <Icon name="next" size={18} color="#F4F1EA" />
+          <Text size={14} weight={800} color="#F4F1EA">
+            رد کردن تیتراژ
+          </Text>
+        </Focusable>
       ) : null}
 
       {/* Menus */}
