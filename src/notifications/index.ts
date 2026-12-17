@@ -4,7 +4,7 @@ import { expoNotifications } from './native';
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
-export type LocalNotice = { title: string; body: string; /** In-app path opened when tapped. */ url?: string };
+export type LocalNotice = { title: string; body: string; /** In-app path opened when tapped. */ url?: string; /** Poster image URL (iOS attachment + web icon; Android has no big-picture in expo-notifications). */ image?: string };
 
 const isWeb = Platform.OS === 'web';
 
@@ -58,7 +58,7 @@ export async function notifyLocal(msg: LocalNotice): Promise<boolean> {
   if ((await getPermission()) !== 'granted') return false;
   try {
     if (isWeb) {
-      const opts: NotificationOptions = { body: msg.body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', dir: 'rtl', lang: 'fa', data: { url: msg.url ?? '/' } };
+      const opts: NotificationOptions = { body: msg.body, icon: msg.image || '/icons/icon-192.png', badge: '/icons/icon-192.png', dir: 'rtl', lang: 'fa', data: { url: msg.url ?? '/' } };
       const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
       if (reg) await reg.showNotification(msg.title, opts);
       else new Notification(msg.title, opts);
@@ -67,7 +67,12 @@ export async function notifyLocal(msg: LocalNotice): Promise<boolean> {
     const n = loadNative();
     if (!n) return false;
     await n.scheduleNotificationAsync({
-      content: { title: msg.title, body: msg.body, data: { url: msg.url ?? '/' } },
+      content: {
+        title: msg.title,
+        body: msg.body,
+        data: { url: msg.url ?? '/' },
+        ...(Platform.OS === 'ios' && msg.image ? { attachments: [{ url: msg.image, identifier: 'poster', type: null }] } : {}),
+      },
       trigger: Platform.OS === 'android' ? { channelId: 'news' } : null,
     });
     return true;

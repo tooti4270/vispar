@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
-import { router, Stack } from 'expo-router';
+import { router, Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
@@ -52,6 +52,7 @@ function Shell() {
   const [fontsLoaded, fontError] = useFonts(fontFiles);
   const done = (fontsLoaded || !!fontError) && ready;
   const net = useNetStatus();
+  const pathname = usePathname();
   const phase = usePhase();
   const up = useUpdates();
   const queries = useQueryClient();
@@ -230,7 +231,8 @@ function Shell() {
               options={{ animation: 'fade', presentation: Platform.OS === 'ios' ? 'card' : 'fullScreenModal', gestureEnabled: Platform.OS !== 'ios' }}
             />
           </Stack>
-          <OfflineBanner status={net} onRetry={() => void checkConnection()} />
+          {/* Never over the player: a film already playing (often a download) must not get a red strip. */}
+          {pathname !== '/player' ? <OfflineBanner status={net} onRetry={() => void checkConnection()} /> : null}
           <InstallPrompt />
           <ExternalSheetHost />
         </>

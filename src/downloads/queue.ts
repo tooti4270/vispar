@@ -27,6 +27,10 @@ export type DownloadItem = {
   createdAt: number;
   /** Playback context, so a finished download opens in the player with progress/next-episode. */
   ctx?: { type: 'movie' | 'serie'; id: number; seasonIndex?: number; episodeIndex?: number };
+  /** Persian subtitle URL to save next to the video (no on-device muxer exists). */
+  subtitleUrl?: string;
+  /** Local .fa.srt saved beside the finished video, when one was found. */
+  subtitleLocalUri?: string | null;
 };
 
 /** Extension for the saved file, from the URL first and the API type second. */

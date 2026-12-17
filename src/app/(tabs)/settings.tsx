@@ -402,7 +402,13 @@ export default function Settings() {
         ))}
       </Field>
       <Toggle label="پخش خودکار قسمت بعد" value={s.autoplayNext} onChange={(v) => setSetting('autoplayNext', v)} />
-      <Toggle label="ادامه از جای قبلی بدون پرسش" value={s.autoResume} onChange={(v) => setSetting('autoResume', v)} />
+      <Toggle label="پخش صدا در پس‌زمینه" hint="با خاموش کردن صفحه، صدای فیلم دوبله ادامه پیدا می‌کند" value={s.backgroundAudio} onChange={(v) => setSetting('backgroundAudio', v)} />
+      <Toggle label="کیفیت خودکار" hint="اگر اینترنت کند شد و فیلم گیر کرد، خودش کیفیت را پایین می‌آورد" value={s.autoQuality} onChange={(v) => setSetting('autoQuality', v)} />
+      <Field label="پرش رد کردن تیتراژ" hint="دکمه‌ی «رد کردن تیتراژ» این‌قدر جلو می‌برد و بعد از ۳ ثانیه خودش پنهان می‌شود">
+        {([30, 45, 60, 90] as const).map((n) => (
+          <Chip key={n} label={`${faNum(n)} ثانیه`} selected={s.skipIntroSeconds === n} onPress={() => setSetting('skipIntroSeconds', n)} />
+        ))}
+      </Field>
     </Section>
   );
 
@@ -532,7 +538,10 @@ export default function Settings() {
   );
 
   const data = (
-    <Section title="داده‌ها" icon="history">
+    <Section title="داده‌ها و انتقال بین گوشی و تلویزیون" icon="history">
+      <Text size={13} color="muted">
+        ویسپار سرور ندارد، پس همگام‌سازی خودکار نیست: «کپی پشتیبان» را روی گوشی بزنید، متن را به تلویزیون برسانید (مثلاً با پیام‌رسان) و آنجا «بازیابی از کلیپ‌بورد» را بزنید؛ ادامه‌ی تماشا و لیست منتقل می‌شود.
+      </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         <Button label="کپی پشتیبان لیست و تاریخچه" icon="download" variant="surface" onPress={() => void copyBackup()} />
         <Button label="بازیابی از کلیپ‌بورد" icon="refresh" variant="surface" onPress={() => void restoreBackup()} />

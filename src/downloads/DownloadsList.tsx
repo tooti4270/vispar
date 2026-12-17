@@ -85,6 +85,7 @@ function DownloadRow({ item }: { item: DownloadItem }) {
               item.quality || null,
               pct !== null && item.status !== 'done' ? `${faNum(Math.round(pct * 100))}٪` : null,
               item.status === 'done' ? size || null : doneSize && size ? `${faNum(doneSize)} از ${faNum(size)}` : size ? faNum(size) : null,
+              item.subtitleLocalUri ? 'زیرنویس فارسی کنار فایل' : null,
               speed ? faNum(speed) : null,
               eta ? faNum(eta) : null,
             ]
