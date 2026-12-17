@@ -6,7 +6,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Linking, PanResponder, Platform, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ContentType, Source } from '@/api/types';
@@ -18,6 +18,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NotFound } from '@/components/NotFound';
 import { Text } from '@/components/Text';
 import { toast } from '@/components/Toast';
+import { castPlayNextFromQueue, registerCastPlayer } from '@/cast/store';
 import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
 import { download, playInternal } from '@/external/actions';
 import { copyLink } from '@/external/launch';
@@ -27,13 +28,15 @@ import { openExternalSheet } from '@/external/sheet';
 import { useLayout } from '@/hooks/useLayout';
 import { useRemote } from '@/hooks/useRemote';
 import { canResume, getProgress, progressKey, saveProgress, snapshot } from '@/library/store';
-import { faClock, faNum, shortQuality, isStreamOnly, qualityLabel } from '@/lib/format';
+import { faClock, faNum, shortQuality, isStreamOnly, qualityLabel, qualityRank } from '@/lib/format';
 import { liftLabel, liftPx, stepLift, SUBTITLE_LIFTS } from '@/lib/subtitlePosition';
 import { canPlayInApp, containerLabel, containerOf, likelyUnsupportedOn } from '@/lib/containers';
 import { appPlatform } from '@/lib/platform';
-import { pickSource, sortSources } from '@/lib/sources';
+import { candidatesFor, pickSource, sortSources } from '@/lib/sources';
 import { SeekBar } from '@/player/SeekBar';
-import { shouldShowSkipIntro, SKIP_INTRO_SECONDS } from '@/player/skipIntro';
+import { shouldShowSkipIntro } from '@/player/skipIntro';
+import { gestureMode, seekTarget, verticalValue, type GestureMode } from '@/player/gestures';
+import { addBookmark, bookmarksFor, removeBookmark, useBookmarks } from '@/player/bookmarks';
 import { usePlayContext } from '@/player/usePlayContext';
 import { observeWebVideoError, type WebVideoLike } from '@/player/webVideoError';
 import { SubtitleOverlay } from '@/components/SubtitleOverlay';
@@ -53,7 +56,18 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const FIT_NEXT = { contain: 'cover', cover: 'fill', fill: 'contain' } as const;
 const FIT_LABEL = { contain: 'اصلی', cover: 'پر کردن', fill: 'کشیده' } as const;
-type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle' | 'subSearch';
+/** Persian/Arabic letter normalization for dialogue search (yeh, kaf, teh marbuta, diacritics). */
+const normFa = (s: string) => s.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ه').replace(/[ً-ٰٟ]/g, '').replace(/\s+/g, ' ');
+
+/** Sleep timer lives outside the component: autoplay-next remounts the player screen. */
+let sleepTimerAt: number | null = null;
+let sleepTimerEpisodeEnd = false;
+/** Brightness before the player first touched it, restored on unmount. */
+let originalBrightness: number | null = null;
+let brightnessTouched = false;
+let playerMounted = false;
+
+type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle' | 'subSearch' | 'sleep' | 'bookmarks' | 'dialogue';
 
 const SUB_SIZES: [SubtitleSize, string][] = [
   ['sm', 'کوچک'],
@@ -80,13 +94,15 @@ function CtrlButton({ icon, label, onPress, size = 48, iconSize = 24, filled }: 
   );
 }
 
-function PillButton({ icon, text, label, onPress }: { icon: IconName; text: string; label: string; onPress: () => void }) {
+function PillButton({ icon, text, label, onPress }: { icon: IconName; text?: string; label: string; onPress: () => void }) {
   return (
     <Focusable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} ringRadius={12} style={{ height: 40, paddingHorizontal: 10, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Icon name={icon} size={20} color="#F4F1EA" />
-      <Text size={13} weight={700} color="#F4F1EA">
-        {text}
-      </Text>
+      {text ? (
+        <Text size={13} weight={700} color="#F4F1EA">
+          {text}
+        </Text>
+      ) : null}
     </Focusable>
   );
 }
@@ -130,6 +146,33 @@ export default function PlayerScreen() {
   // Keep the screen on while playing. On web the wake lock may not be active yet when we leave
   // (and some browsers refuse it), so both calls swallow their errors instead of surfacing them.
   useEffect(() => {
+    playerMounted = true;
+    // Restore the pre-player brightness when leaving, whatever cinema/gestures did.
+    return () => {
+      if (brightnessTouched && Platform.OS !== 'web') {
+        const restore = originalBrightness;
+        originalBrightness = null;
+        brightnessTouched = false;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+          // Android: drop the window override entirely (adaptive brightness back).
+          // iOS has no override concept: put back the captured value.
+          if (Platform.OS === 'android') Brightness.restoreSystemBrightnessAsync().catch(() => {});
+          else if (restore !== null) Brightness.setBrightnessAsync(restore).catch(() => {});
+        } catch {
+          // Native module absent.
+        }
+      }
+      playerMounted = false;
+      // Sleep timer belongs to this viewing session: if no player remounts
+      // (autoplay-next) within 3s, clear it instead of leaking to the next title.
+      setTimeout(() => {
+        if (!playerMounted) { sleepTimerAt = null; sleepTimerEpisodeEnd = false; }
+      }, 3000);
+    };
+  }, []);
+  useEffect(() => {
     const tag = 'vispar-player';
     activateKeepAwakeAsync(tag).catch(() => {});
     return () => {
@@ -138,11 +181,14 @@ export default function PlayerScreen() {
         .catch(() => {});
     };
   }, []);
-  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string }>();
+  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string; pos?: string }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { isTV, isWeb, isWide, width, height: screenH } = useLayout();
   const skip = useSetting('skipSeconds');
+  const skipIntroSeconds = useSetting('skipIntroSeconds');
+  const backgroundAudio = useSetting('backgroundAudio');
+  const autoQuality = useSetting('autoQuality');
   const autoplayNext = useSetting('autoplayNext');
   const [fit, setFit] = useState(getSettings().videoFit);
 
@@ -188,6 +234,7 @@ export default function PlayerScreen() {
   // HTTPS page + http file: first see whether the host also serves the file over https.
   const [httpsOf, setHttpsOf] = useState<Record<string, string | false>>({});
   const pendingSeek = useRef<number | null>(null);
+  const pendingPlay = useRef(true);
   useEffect(() => {
     if (!current || loadedUrl.current === current.url) return;
     if (!canPlayInApp(current, appPlatform())) return; // explained by the panel below, never handed to the decoder
@@ -202,7 +249,7 @@ export default function PlayerScreen() {
           player.currentTime = pendingSeek.current;
           pendingSeek.current = null;
         }
-        player.play();
+        if (pendingPlay.current) player.play();
       })
       .catch(() => toast('بارگذاری ویدیو ممکن نشد', 'alert'));
   }, [current, player, title, ctx.subtitle, httpsOf]);
@@ -329,42 +376,57 @@ export default function PlayerScreen() {
   );
   const switchSource = (s: Source) => {
     pendingSeek.current = player.currentTime;
+    pendingPlay.current = player.playing;
     if (Platform.OS === 'web' && status === 'error') setReplacedFromError(s.url);
     setMenu(null);
     setCurrent(s);
   };
 
   // ---------- resume ----------
-  const [resumeAt, setResumeAt] = useState<number | null>(null);
-  const resumeChecked = useRef(false);
+  // Always resume where the user left off, without asking (Ali, 2026-12-17). The old prompt
+  // auto-dismissed after 9s while the film played from 0, so reopening looked like a restart.
+  // Wait for the episode id too: keying a series before ctx resolves saved/looked up the wrong key.
+  const resumeCheckedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (effectiveStatus !== 'readyToPlay' || resumeChecked.current || !key) return;
-    resumeChecked.current = true;
+    if (effectiveStatus !== 'readyToPlay' || !key) return;
+    if (type === 'serie' && !ctx.episode) return;
+    if (resumeCheckedFor.current === key) return;
+    resumeCheckedFor.current = key;
+    const handoffPos = Number(params.pos ?? 0);
+    if (handoffPos > 3) { seekTo(handoffPos); return; }
     const saved = getProgress(key);
     if (!canResume(saved)) return;
-    if (getSettings().autoResume) {
-      seekTo(saved!.position);
-      toast(`ادامه از ${faClock(saved!.position)}`, 'history');
-    } else {
-      setResumeAt(saved!.position);
-      // Longer on TV: the remote has to reach the buttons first.
-      setTimeout(() => setResumeAt(null), isTV ? 15000 : 9000);
-    }
-  }, [effectiveStatus, key, seekTo, isTV]);
+    // Only seek if we are still near the start; a quality switch mid-film must not jump back.
+    if (player.currentTime > 30) return;
+    seekTo(saved!.position);
+    toast(`ادامه از ${faClock(saved!.position)}`, 'history');
+  }, [effectiveStatus, key, seekTo, type, ctx.episode, player]);
 
   // ---------- progress saving ----------
-  const lastSaved = useRef(0);
+  // Save from refs, not player.currentTime at unmount: by then the native player may already be
+  // released and report 0, which overwrote the real position (the other half of the resume bug).
+  const lastPos = useRef(0);
+  const lastDur = useRef(0);
+  useEffect(() => {
+    if (currentTime > 0) lastPos.current = currentTime;
+    if (duration > 0) lastDur.current = duration;
+  }, [currentTime, duration]);
   const save = useCallback(() => {
-    if (!ctx.poster || !player.duration) return;
+    if (!ctx.poster || !lastDur.current) return;
+    if (type === 'serie' && !ctx.episode) return; // would save under the wrong key
+    const position = lastPos.current;
+    // Never let a fresh start (or a released player reporting ~0) erase a real saved spot.
+    if (position < 3) return;
     saveProgress({
       poster: snapshot(ctx.poster),
       episode: ctx.episode
         ? { seasonIndex: ctx.episode.seasonIndex, episodeIndex: ctx.episode.episodeIndex, episodeId: ctx.episode.episodeId, title: ctx.episode.title }
         : undefined,
-      position: player.currentTime,
-      duration: player.duration,
+      position,
+      duration: lastDur.current,
     });
-  }, [ctx.poster, ctx.episode, player]);
+  }, [ctx.poster, ctx.episode, type]);
+  const lastSaved = useRef(0);
   useEffect(() => {
     if (Math.abs(currentTime - lastSaved.current) >= 5) {
       lastSaved.current = currentTime;
@@ -374,7 +436,15 @@ export default function PlayerScreen() {
   useEffect(() => {
     if (!isPlaying) save();
   }, [isPlaying, save]);
-  useEffect(() => () => save(), [save]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') save();
+    });
+    return () => sub.remove();
+  }, [save]);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => () => saveRef.current(), []);
 
   // ---------- end of video / next episode ----------
   const [ended, setEnded] = useState(false);
@@ -428,6 +498,8 @@ export default function PlayerScreen() {
     if (!loadedUrl.current || !player.duration) return;
     save();
     setEnded(true);
+    if (sleepAtEpisodeEnd) { setSleepAtEpisodeEnd(false); toast('تایمر خواب: قسمت تمام شد', 'history'); return; }
+    if (castPlayNextFromQueue()) return;
     if (ctx.next && autoplayNext) setCountdown(5);
   });
   useEffect(() => {
@@ -440,6 +512,112 @@ export default function PlayerScreen() {
     const t = setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
     return () => clearTimeout(t);
   }, [countdown, goNext]);
+
+  // ---------- background audio ----------
+  useEffect(() => {
+    try {
+      player.staysActiveInBackground = backgroundAudio;
+      player.showNowPlayingNotification = backgroundAudio;
+    } catch {
+      // Web player has no background mode.
+    }
+  }, [player, backgroundAudio]);
+
+  // ---------- sleep timer ----------
+  const [sleepAt, setSleepAtState] = useState<number | null>(sleepTimerAt);
+  const [sleepAtEpisodeEnd, setSleepAtEpisodeEndState] = useState(sleepTimerEpisodeEnd);
+  const setSleepAt = (v: number | null) => { sleepTimerAt = v; setSleepAtState(v); };
+  const setSleepAtEpisodeEnd = (v: boolean) => { sleepTimerEpisodeEnd = v; setSleepAtEpisodeEndState(v); };
+  useEffect(() => {
+    if (!sleepAt) return;
+    if (Date.now() >= sleepAt) { setSleepAt(null); return; } // stale timer from an old session
+    const t = setInterval(() => {
+      if (Date.now() >= sleepAt) {
+        setSleepAt(null);
+        setCountdown(null);
+        player.pause();
+        saveRef.current();
+        toast('تایمر خواب: پخش متوقف شد', 'history');
+      }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [sleepAt, player]);
+
+  // ---------- cinema mode ----------
+  const [cinema, setCinema] = useState(false);
+  const preCinema = useRef<{ brightness: number; volume: number } | null>(null);
+  const toggleCinema = async () => {
+    if (!cinema) {
+      let brightness = 0.5;
+      if (Platform.OS !== 'web') {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+          brightness = await Brightness.getBrightnessAsync();
+          if (originalBrightness === null) originalBrightness = brightness;
+          brightnessTouched = true;
+          await Brightness.setBrightnessAsync(0.12);
+        } catch {
+          // Brightness unavailable; volume + subtitles still apply.
+        }
+      }
+      preCinema.current = { brightness, volume: player.volume };
+      player.volume = 1;
+      player.muted = false;
+      setCinema(true);
+      toast('حالت سینما روشن شد', 'check');
+    } else {
+      const prev = preCinema.current;
+      if (prev) {
+        player.volume = prev.volume;
+        if (Platform.OS !== 'web') {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+            await Brightness.setBrightnessAsync(prev.brightness);
+          } catch {
+            // See above.
+          }
+        }
+      }
+      setCinema(false);
+      toast('حالت سینما خاموش شد', 'check');
+    }
+    setMenu(null);
+  };
+
+  // ---------- auto quality ----------
+  // If playback stalls in 'loading' for 6s after having played, drop one quality step.
+  const playedOnce = useRef(false);
+  const lastAutoSwitch = useRef(0);
+  useEffect(() => {
+    if (isPlaying) playedOnce.current = true;
+  }, [isPlaying]);
+  useEffect(() => {
+    if (!autoQuality || effectiveStatus !== 'loading' || !playedOnce.current || !current) return;
+    const t = setTimeout(() => {
+      if (Date.now() - lastAutoSwitch.current < 60_000) return;
+      if (!player.playing) return; // never override a user pause / sleep timer
+      const sorted = sortSources(candidatesFor(sources, appPlatform())).filter((s) => qualityRank(s.quality) > 0 && canPlayInApp(s, appPlatform()));
+      const idx = sorted.findIndex((s) => s.url === current.url);
+      const lower = idx >= 0 ? sorted[idx + 1] : undefined;
+      if (!lower) return;
+      lastAutoSwitch.current = Date.now();
+      toast(`اینترنت کند شد؛ کیفیت به ${shortQuality(lower.quality) || lower.quality} کم شد`, 'alert');
+      switchSource(lower);
+    }, 6000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoQuality, effectiveStatus, current, sources]);
+
+  // ---------- bookmarks & dialogue search ----------
+  const allBookmarks = useBookmarks();
+  const myBookmarks = bookmarksFor(allBookmarks, key);
+  const [bookmarkNote, setBookmarkNote] = useState('');
+  const [dialogueQuery, setDialogueQuery] = useState('');
+  const dialogueHits = dialogueQuery.trim().length >= 2
+    ? subs.cues.filter((c) => normFa(c.lines.join(' ')).includes(normFa(dialogueQuery.trim()))).slice(0, 30)
+    : [];
 
   // ---------- fullscreen & orientation ----------
   const phone = Platform.OS !== 'web' && !isTV && Math.min(width, 900) < 700;
@@ -501,8 +679,6 @@ export default function PlayerScreen() {
     // them here as well toggled twice, i.e. not at all. Pausing still shows the controls through the
     // `isPlaying` effect.
     if (k === 'playPause' || k === 'play' || k === 'pause') return;
-    // The resume prompt has the focus: its buttons take the keys, not playback.
-    if (resumeAt !== null) return;
     if (k === 'rewind') seekBy(-skip * 2);
     else if (k === 'fastForward') seekBy(skip * 2);
     else if (!visible && !menu && !ended) {
@@ -534,35 +710,215 @@ export default function PlayerScreen() {
     return () => sub.remove();
   }, [isTV, menu, visible, isPlaying, ended]);
 
-  // ---------- double-tap to seek (touch) ----------
-  const lastTap = useRef<{ t: number; side: 'l' | 'r' } | null>(null);
+  // ---------- touch gestures (MX Player style) ----------
+  // One surface handles: tap (controls), double-tap sides (±10s), long-press hold (2x while held),
+  // horizontal drag (scrub with preview), vertical drag right=volume / left=brightness.
+  const [locked, setLocked] = useState(false);
+  const [showUnlock, setShowUnlock] = useState(false);
   const [flash, setFlash] = useState<'l' | 'r' | null>(null);
-  const onSurfacePress = (side: 'l' | 'r') => {
-    const now = Date.now();
-    if (lastTap.current && now - lastTap.current.t < 280 && lastTap.current.side === side) {
-      lastTap.current = null;
-      seekBy(side === 'r' ? skip : -skip);
-      setFlash(side);
-      setTimeout(() => setFlash(null), 450);
+  const [gestureHud, setGestureHud] = useState<{ mode: GestureMode; text: string } | null>(null);
+  const [holding2x, setHolding2x] = useState(false);
+  const lastTap = useRef<{ t: number; side: 'l' | 'r' } | null>(null);
+  const gesture = useRef<{
+    mode: GestureMode;
+    startX: number;
+    startPos: number;
+    startVolume: number;
+    startBrightness: number;
+    target: number;
+    longTimer: ReturnType<typeof setTimeout> | null;
+    prevRate: number | null;
+    moved: boolean;
+  }>({ mode: 'none', startX: 0, startPos: 0, startVolume: 1, startBrightness: 0.5, target: 0, longTimer: null, prevRate: null, moved: false });
+  const live = useRef({ width, duration, menu, visible, isPlaying, locked, isTV, skip });
+  live.current = { width, duration, menu, visible, isPlaying, locked, isTV, skip };
+
+  const onTap = useCallback(
+    (side: 'l' | 'r') => {
+      if (live.current.locked) {
+        setShowUnlock(true);
+        setTimeout(() => setShowUnlock(false), 3000);
+        return;
+      }
+      const now = Date.now();
+      if (lastTap.current && now - lastTap.current.t < 280 && lastTap.current.side === side) {
+        lastTap.current = null;
+        seekBy(side === 'r' ? live.current.skip : -live.current.skip);
+        setFlash(side);
+        setTimeout(() => setFlash(null), 450);
+        return;
+      }
+      lastTap.current = { t: now, side };
+      setTimeout(() => {
+        if (lastTap.current && lastTap.current.t === now) {
+          lastTap.current = null;
+          if (live.current.menu) setMenu(null);
+          else if (live.current.visible && live.current.isPlaying) setVisible(false);
+          else poke();
+        }
+      }, 290);
+    },
+    [seekBy, poke],
+  );
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => !live.current.isTV,
+      onMoveShouldSetPanResponder: (_e, g) => !live.current.isTV && Math.max(Math.abs(g.dx), Math.abs(g.dy)) > 8,
+      onPanResponderGrant: (e) => {
+        const g = gesture.current;
+        g.mode = 'none';
+        g.moved = false;
+        g.startX = e.nativeEvent.locationX;
+        g.startPos = player.currentTime;
+        g.target = player.currentTime;
+        g.startVolume = player.volume;
+        if (!live.current.locked && Platform.OS !== 'web') {
+          // Lazy require: brightness is native-only; web has no such API.
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+            Brightness.getBrightnessAsync()
+              .then((b) => {
+                g.startBrightness = b;
+                if (originalBrightness === null) originalBrightness = b;
+              })
+              .catch(() => {});
+          } catch {
+            // Brightness unavailable: vertical-left drag becomes a no-op, volume still works.
+          }
+        }
+        if (g.longTimer) clearTimeout(g.longTimer);
+        g.longTimer = setTimeout(() => {
+          if (g.moved || live.current.locked) return;
+          g.prevRate = player.playbackRate;
+          player.playbackRate = 2;
+          setHolding2x(true);
+        }, 450);
+      },
+      onPanResponderMove: (_e, gs) => {
+        const g = gesture.current;
+        if (Math.max(Math.abs(gs.dx), Math.abs(gs.dy)) > 8) g.moved = true;
+        if (live.current.locked) return;
+        if (Math.max(Math.abs(gs.dx), Math.abs(gs.dy)) > 8) {
+          g.moved = true;
+          if (g.longTimer) clearTimeout(g.longTimer);
+          if (g.prevRate !== null) {
+            player.playbackRate = g.prevRate;
+            g.prevRate = null;
+            setHolding2x(false);
+          }
+        }
+        if (g.mode === 'none') g.mode = gestureMode(gs.dx, gs.dy, g.startX, live.current.width);
+        if (g.mode === 'seek') {
+          g.target = seekTarget(g.startPos, gs.dx, live.current.width, live.current.duration);
+          const delta = Math.round(g.target - g.startPos);
+          setGestureHud({ mode: 'seek', text: `${delta >= 0 ? '+' : '−'}${faNum(Math.abs(delta))} ثانیه · ${faClock(g.target)}` });
+        } else if (g.mode === 'volume') {
+          const v = verticalValue(g.startVolume, gs.dy);
+          player.volume = v;
+          player.muted = v === 0;
+          setGestureHud({ mode: 'volume', text: `صدا ${faNum(Math.round(v * 100))}٪` });
+        } else if (g.mode === 'brightness' && Platform.OS !== 'web') {
+          const v = verticalValue(g.startBrightness, gs.dy);
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+            brightnessTouched = true;
+            Brightness.setBrightnessAsync(v).catch(() => {});
+          } catch {
+            // See grant handler.
+          }
+          setGestureHud({ mode: 'brightness', text: `نور صفحه ${faNum(Math.round(v * 100))}٪` });
+        }
+      },
+      onPanResponderRelease: (e, gs) => {
+        const g = gesture.current;
+        if (g.longTimer) clearTimeout(g.longTimer);
+        if (g.prevRate !== null) {
+          player.playbackRate = g.prevRate;
+          g.prevRate = null;
+          setHolding2x(false);
+          setGestureHud(null);
+          return;
+        }
+        if (g.mode === 'seek') {
+          seekTo(g.target);
+          poke();
+        } else if (!g.moved && Math.abs(gs.dx) < 8 && Math.abs(gs.dy) < 8) {
+          onTap(e.nativeEvent.locationX >= live.current.width / 2 ? 'r' : 'l');
+        }
+        g.mode = 'none';
+        setGestureHud(null);
+      },
+      onPanResponderTerminate: () => {
+        const g = gesture.current;
+        if (g.longTimer) clearTimeout(g.longTimer);
+        if (g.prevRate !== null) {
+          player.playbackRate = g.prevRate;
+          g.prevRate = null;
+          setHolding2x(false);
+        }
+        g.mode = 'none';
+        setGestureHud(null);
+      },
+    }),
+  ).current;
+
+  // ---------- skip intro auto-hide (3s) ----------
+  const [skipIntroHidden, setSkipIntroHidden] = useState(false);
+  const skipIntroEligible = shouldShowSkipIntro(currentTime, duration, skipIntroSeconds);
+  useEffect(() => {
+    if (!skipIntroEligible) {
+      setSkipIntroHidden(false);
       return;
     }
-    lastTap.current = { t: now, side };
-    setTimeout(() => {
-      if (lastTap.current && lastTap.current.t === now) {
-        lastTap.current = null;
-        if (menu) setMenu(null);
-        else if (visible && isPlaying) setVisible(false);
-        else poke();
-      }
-    }, 290);
-  };
+    const t = setTimeout(() => setSkipIntroHidden(true), 3000);
+    return () => clearTimeout(t);
+  }, [skipIntroEligible, key]);
 
   const resolving = !current && type === 'serie' && sIdx !== undefined && !ctx.episode;
   if (!current && !sources.length && !resolving) return <NotFound title="لینک پخش نامعتبر است" body="دوباره از صفحه‌ی فیلم امتحان کنید." />;
 
   /** The container is the likely reason a failure happened here (MKV on iOS): say so on the error screen. */
   const containerRisk = !!current && likelyUnsupportedOn(current, appPlatform());
+  // ---------- phone remote (TV side): expose controls + state ----------
+  const castRef = useRef({ toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx });
+  castRef.current = { toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx };
+  useFocusEffect(() => {
+    registerCastPlayer({
+      cmd: (action, arg) => {
+        const c = castRef.current;
+        if (action === 'toggle') c.toggle();
+        else if (action === 'play') c.player.play();
+        else if (action === 'pause') c.player.pause();
+        else if (action === 'seekBy') c.seekBy(Number(arg) || 0);
+        else if (action === 'seekTo') c.seekTo(Number(arg) || 0);
+        else if (action === 'volume') c.player.volume = Math.max(0, Math.min(1, Number(arg) || 0));
+        else if (action === 'mute') c.player.muted = !c.player.muted;
+        else if (action === 'next') c.goNext();
+        else if (action === 'touch-left') c.seekBy(-10);
+        else if (action === 'touch-right') c.seekBy(10);
+        else if (action === 'touch-up') c.player.volume = Math.min(1, c.player.volume + 0.1);
+        else if (action === 'touch-down') c.player.volume = Math.max(0, c.player.volume - 0.1);
+        else if (action === 'touch-tap') c.toggle();
+      },
+      getState: () => {
+        const c = castRef.current;
+        const pos = c.player.currentTime || 0;
+        const cue = c.subs.cues.find((q) => pos >= q.start && pos < q.end);
+        return {
+          title: c.title, position: pos, duration: c.player.duration || 0,
+          playing: c.player.playing, volume: c.player.volume,
+          cue: cue?.lines.join(' '),
+          play: { type: c.type as 'movie' | 'serie', id: Number(c.id), title: c.title, s: c.sIdx, e: c.eIdx, position: pos },
+        };
+      },
+    });
+    return () => registerCastPlayer(null);
+  });
   const big = isTV || isWide;
+  const narrow = width < 560;
   const side = Math.max(insets.left, insets.right, 16);
   const top = Math.max(insets.top, 12);
   const bottom = Math.max(insets.bottom, 12);
@@ -578,7 +934,7 @@ export default function PlayerScreen() {
           cues={subs.cues}
           time={currentTime}
           offsetMs={subs.offsetMs}
-          style={{ size: subtitleStyle, background: subtitleBackground }}
+          style={{ size: cinema ? 'lg' : subtitleStyle, background: subtitleBackground }}
           bottomInset={bottom + 96 + liftPx(subtitleLift, screenH)}
           scale={isTV ? 1.35 : 1}
           playing={isPlaying}
@@ -586,11 +942,36 @@ export default function PlayerScreen() {
         />
       ) : null}
 
-      {/* Tap surface: halves for double-tap seek */}
-      <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', direction: 'ltr' }}>
-        <Pressable accessible={false} focusable={false} style={{ flex: 1 }} onPress={() => onSurfacePress('l')} />
-        <Pressable accessible={false} focusable={false} style={{ flex: 1 }} onPress={() => onSurfacePress('r')} />
-      </View>
+      {/* Gesture surface: tap / double-tap / long-press / drag (see PanResponder above) */}
+      <View accessible={false} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} {...panResponder.panHandlers} />
+
+      {gestureHud || holding2x ? (
+        <View pointerEvents="none" style={{ position: 'absolute', top: '18%', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14, backgroundColor: 'rgba(17,17,24,0.9)' }}>
+          <Icon name={holding2x ? 'forward' : gestureHud?.mode === 'volume' ? 'volume' : gestureHud?.mode === 'brightness' ? 'sun' : 'history'} size={20} color="#F4F1EA" />
+          <Text size={15} weight={800} color="#F4F1EA">
+            {holding2x ? faNum('2x') : gestureHud?.text}
+          </Text>
+        </View>
+      ) : null}
+
+      {locked && showUnlock ? (
+        <Focusable
+          onPress={() => {
+            setLocked(false);
+            setShowUnlock(false);
+            poke();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="باز کردن قفل صفحه"
+          ringRadius={16}
+          style={{ position: 'absolute', bottom: bottom + 36, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, paddingHorizontal: 18, borderRadius: 16, backgroundColor: 'rgba(17,17,24,0.92)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}
+        >
+          <Icon name="unlock" size={20} color="#F4F1EA" />
+          <Text size={14} weight={800} color="#F4F1EA">
+            باز کردن قفل
+          </Text>
+        </Focusable>
+      ) : null}
 
       {flash ? (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, [flash === 'r' ? 'right' : 'left']: 0, width: '35%', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' }}>
@@ -613,7 +994,7 @@ export default function PlayerScreen() {
         holds focus meanwhile, and the remote handler above does the rest. It has no onPress, so select
         is handled once, by the remote handler.
       */}
-      {isTV && !visible && !menu && resumeAt === null ? (
+      {isTV && !visible && !menu ? (
         <View
           focusable
           accessible={false}
@@ -626,7 +1007,7 @@ export default function PlayerScreen() {
       ) : null}
 
       {/* Overlay controls */}
-      {visible && effectiveStatus !== 'error' && !ended && !blocked ? (
+      {visible && !locked && effectiveStatus !== 'error' && !ended && !blocked ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, justifyContent: 'space-between' }}>
           <LinearGradient pointerEvents="box-none" colors={['rgba(0,0,0,0.7)', 'rgba(0,0,0,0)']} style={{ paddingTop: top, paddingHorizontal: side, paddingBottom: 36, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             {!isTV ? <CtrlButton icon="back" label="بستن پخش" onPress={goBack} size={44} iconSize={22} filled /> : null}
@@ -653,7 +1034,7 @@ export default function PlayerScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel={isPlaying ? 'توقف' : 'پخش'}
-              hasTVPreferredFocus={isTV && entry === 'play' && resumeAt === null}
+              hasTVPreferredFocus={isTV && entry === 'play'}
               ringRadius={42}
               style={{ width: big ? 84 : 72, height: big ? 84 : 72, borderRadius: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent }}
             >
@@ -680,16 +1061,43 @@ export default function PlayerScreen() {
             />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, direction: 'ltr' }}>
               <CtrlButton icon={muted ? 'mute' : 'volume'} label={muted ? 'صدا روشن' : 'بی‌صدا'} onPress={() => (player.muted = !player.muted)} size={44} iconSize={22} />
-              {ctx.next ? <CtrlButton icon="next" label="قسمت بعد" onPress={goNext} size={44} iconSize={22} /> : null}
+              {ctx.next ? <PillButton icon="next" text={narrow ? undefined : 'قسمت بعد'} label="قسمت بعد" onPress={goNext} /> : null}
               <View style={{ flex: 1 }} />
-              <PillButton icon="gauge" text={faNum(`${playbackRate}x`)} label="سرعت پخش" onPress={() => setMenu(menu === 'speed' ? null : 'speed')} />
-              {current ? <PillButton icon="layers" text={shortQuality(current.quality) || 'کیفیت'} label="کیفیت" onPress={() => setMenu(menu === 'quality' ? null : 'quality')} /> : null}
+              <PillButton icon="gauge" text={narrow ? undefined : faNum(`${playbackRate}x`)} label="سرعت پخش" onPress={() => setMenu(menu === 'speed' ? null : 'speed')} />
+              {current ? <PillButton icon="layers" text={narrow ? undefined : shortQuality(current.quality) || 'کیفیت'} label="کیفیت" onPress={() => setMenu(menu === 'quality' ? null : 'quality')} /> : null}
               <PillButton
                 icon="subtitles"
-                text={subtitleLabel}
+                text={narrow ? undefined : subtitleLabel}
                 label="زیرنویس"
                 onPress={() => setMenu(menu === 'subtitles' ? null : 'subtitles')}
               />
+              {!isTV ? (
+                <PillButton
+                  icon="fullscreen"
+                  text={narrow ? undefined : fit === 'cover' ? 'پر کردن' : 'اصلی'}
+                  label={fit === 'cover' ? 'نمای اصلی' : 'پر کردن صفحه'}
+                  onPress={() => {
+                    const next = fit === 'cover' ? 'contain' : 'cover';
+                    setFit(next);
+                    setSetting('videoFit', next);
+                    poke();
+                  }}
+                />
+              ) : null}
+              {!isTV ? (
+                <CtrlButton
+                  icon="lock"
+                  label="قفل صفحه"
+                  onPress={() => {
+                    setLocked(true);
+                    setVisible(false);
+                    setMenu(null);
+                    toast('صفحه قفل شد؛ برای باز کردن روی فیلم بزنید', 'history');
+                  }}
+                  size={44}
+                  iconSize={22}
+                />
+              ) : null}
               {!isTV ? <CtrlButton icon={full ? 'fullscreenExit' : 'fullscreen'} label={full ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه'} onPress={toggleFull} size={44} iconSize={22} /> : null}
             </View>
           </LinearGradient>
@@ -698,9 +1106,9 @@ export default function PlayerScreen() {
 
       {/* Skip intro: shown over the opening minutes, above the control bar, even when the
           rest of the controls have hidden themselves. */}
-      {shouldShowSkipIntro(currentTime, duration) && !ended && effectiveStatus !== 'error' && !blocked ? (
+      {skipIntroEligible && !skipIntroHidden && !locked && !ended && effectiveStatus !== 'error' && !blocked ? (
         <Focusable
-          onPress={() => seekBy(SKIP_INTRO_SECONDS)}
+          onPress={() => { setSkipIntroHidden(true); seekBy(skipIntroSeconds); }}
           accessibilityRole="button"
           accessibilityLabel="رد کردن تیتراژ"
           ringRadius={14}
@@ -879,6 +1287,70 @@ export default function PlayerScreen() {
                             />
                           ))),
                   ]
+                : menu === 'sleep'
+                ? [
+                    <MenuRow key="back" label="بازگشت" onPress={() => setMenu('more')} />,
+                    ...[15, 30, 45, 60].map((m) => (
+                      <MenuRow
+                        key={`sleep-${m}`}
+                        label={`${faNum(m)} دقیقه دیگر`}
+                        selected={!!sleepAt && Math.abs(sleepAt - (Date.now() + m * 60000)) < 60000}
+                        onPress={() => { setSleepAt(Date.now() + m * 60000); setSleepAtEpisodeEnd(false); setMenu(null); toast(`تایمر خواب: ${faNum(m)} دقیقه دیگر متوقف می‌شود`, 'history'); }}
+                      />
+                    )),
+                    <MenuRow key="sleep-ep" label="پایان این قسمت" selected={sleepAtEpisodeEnd} onPress={() => { setSleepAtEpisodeEnd(true); setSleepAt(null); setMenu(null); toast('تایمر خواب: پایان این قسمت متوقف می‌شود', 'history'); }} />,
+                    <MenuRow key="sleep-off" label="خاموش" selected={!sleepAt && !sleepAtEpisodeEnd} onPress={() => { setSleepAt(null); setSleepAtEpisodeEnd(false); setMenu(null); }} />,
+                  ]
+                : menu === 'bookmarks'
+                ? [
+                    <MenuRow key="back" label="بازگشت" onPress={() => setMenu('more')} />,
+                    <View key="note" style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+                      <TextInput
+                        value={bookmarkNote}
+                        onChangeText={setBookmarkNote}
+                        placeholder="یادداشت نشانه (اختیاری)"
+                        placeholderTextColor="#8E8A9E"
+                        style={{ color: '#F4F1EA', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, textAlign: 'right' }}
+                      />
+                    </View>,
+                    <MenuRow
+                      key="add"
+                      label={`نشانه کردن ${faClock(currentTime)}`}
+                      onPress={() => {
+                        if (!key || (type === 'serie' && !ctx.episode)) { toast('هنوز قسمت مشخص نشده', 'alert'); return; }
+                        addBookmark({ key, title, episodeLabel: ctx.subtitle || undefined, position: Math.floor(currentTime), note: bookmarkNote.trim() });
+                        setBookmarkNote('');
+                        toast('نشانه ذخیره شد', 'check');
+                      }}
+                    />,
+                    ...myBookmarks.flatMap((b) => [
+                      <MenuRow key={b.id} label={`${faClock(b.position)}${b.note ? ` · ${b.note}` : ''}`} sub="رفتن به این لحظه" onPress={() => { seekTo(b.position); setMenu(null); poke(); }} />,
+                      <MenuRow key={`${b.id}-del`} label={`حذف نشانه‌ی ${faClock(b.position)}`} onPress={() => removeBookmark(b.id)} />,
+                    ]),
+                  ]
+                : menu === 'dialogue'
+                ? [
+                    <MenuRow key="back" label="بازگشت" onPress={() => setMenu('more')} />,
+                    <View key="q" style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+                      <TextInput
+                        value={dialogueQuery}
+                        onChangeText={setDialogueQuery}
+                        placeholder="بخشی از دیالوگ را بنویسید…"
+                        placeholderTextColor="#8E8A9E"
+                        autoFocus={!isTV}
+                        style={{ color: '#F4F1EA', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, textAlign: 'right' }}
+                      />
+                    </View>,
+                    ...(subs.cues.length
+                      ? dialogueQuery.trim().length < 2
+                        ? [<MenuRow key="hint" label="حداقل دو حرف بنویسید" onPress={() => {}} />]
+                        : dialogueHits.length
+                          ? dialogueHits.map((c, i) => (
+                              <MenuRow key={`${c.start}-${i}`} label={c.lines.join(' ')} sub={faClock(c.start)} onPress={() => { seekTo(c.start); setMenu(null); poke(); }} />
+                            ))
+                          : [<MenuRow key="none" label="چنین دیالوگی پیدا نشد" onPress={() => {}} />]
+                      : [<MenuRow key="nosub" label="زیرنویسی بارگذاری نشده" sub="از منوی زیرنویس، زیرنویس فارسی را روشن یا جستجو کنید" onPress={() => setMenu('subtitles')} />]),
+                  ]
                 : menu === 'quality'
                 ? sources.map((s) => (
                     <MenuRow
@@ -896,8 +1368,14 @@ export default function PlayerScreen() {
                         preferred={isTV}
                         label={`نمای تصویر: ${FIT_LABEL[fit]}`}
                         sub="جا شدن، پر کردن صفحه یا کشیدن"
-                        onPress={() => setFit(FIT_NEXT[fit])}
+                        onPress={() => { const next = FIT_NEXT[fit]; setFit(next); setSetting('videoFit', next); }}
                       />
+                      <MenuRow label="تایمر خواب" sub={sleepAt ? 'روشن است' : sleepAtEpisodeEnd ? 'پایان این قسمت' : 'خاموش'} onPress={() => setMenu('sleep')} />
+                      <MenuRow label="نشانه‌ها" sub={myBookmarks.length ? `${faNum(myBookmarks.length)} نشانه در این عنوان` : 'این لحظه را نشانه کن'} onPress={() => setMenu('bookmarks')} />
+                      <MenuRow label="جستجوی صحنه با دیالوگ" sub={subs.cues.length ? 'متن زیرنویس را جستجو کن' : 'اول زیرنویس را روشن کنید'} onPress={() => setMenu('dialogue')} />
+                      <MenuRow label={cinema ? 'خاموش کردن حالت سینما' : 'حالت سینما'} sub="نور کم، صدای کامل، زیرنویس بزرگ" selected={cinema} onPress={() => void toggleCinema()} />
+                      <MenuRow label="پخش صدا در پس‌زمینه" sub={backgroundAudio ? 'روشن' : 'خاموش'} selected={backgroundAudio} onPress={() => setSetting('backgroundAudio', !backgroundAudio)} />
+                      <MenuRow label="کیفیت خودکار" sub={autoQuality ? 'روشن' : 'خاموش'} selected={autoQuality} onPress={() => setSetting('autoQuality', !autoQuality)} />
                       <MenuRow
                         label="پخش با پلیر دیگر"
                         sub="VLC، MX Player و…"
@@ -929,40 +1407,6 @@ export default function PlayerScreen() {
                     </>
                   )}
           </ScrollView>
-        </View>
-      ) : null}
-
-      {/* Resume prompt */}
-      {resumeAt !== null ? (
-        <View
-          style={{
-            position: 'absolute',
-            top: top + 64,
-            alignSelf: 'center',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            padding: 10,
-            paddingHorizontal: 14,
-            borderRadius: 18,
-            backgroundColor: 'rgba(17,17,24,0.95)',
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.1)',
-          }}
-        >
-          <Icon name="history" size={20} color={colors.accent} />
-          <Text size={13} weight={600} color="#F4F1EA">
-            از {faClock(resumeAt)} ادامه بدهم؟
-          </Text>
-          <Button
-            label="ادامه"
-            onPress={() => {
-              seekTo(resumeAt);
-              setResumeAt(null);
-            }}
-            hasTVPreferredFocus={isTV}
-          />
-          <Button label="از اول" variant="onImage" onPress={() => setResumeAt(null)} />
         </View>
       ) : null}
 

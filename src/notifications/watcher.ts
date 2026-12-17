@@ -62,6 +62,7 @@ export async function checkNewContent(force = false): Promise<number> {
     title: `${parts.join(' و ')} جدید در ویسپار`,
     body: titles([...freshMovies, ...freshSeries]),
     url: lead[0] ? `/${lead[0].type === 'movie' ? 'movie' : 'series'}/${lead[0].id}` : '/',
+    image: lead[0]?.image || undefined,
   });
   return total;
 }
@@ -81,8 +82,9 @@ export async function checkNewEpisodes(force = false): Promise<number> {
 
   const lib = libraryStore.get();
   const ids = new Map<number, string>();
-  for (const f of lib.favorites) if (f.poster.type === 'serie') ids.set(f.poster.id, f.poster.title);
-  for (const p of Object.values(lib.progress)) if (p.poster.type === 'serie' && !ids.has(p.poster.id)) ids.set(p.poster.id, p.poster.title);
+  const posters = new Map<number, string>();
+  for (const f of lib.favorites) if (f.poster.type === 'serie') { ids.set(f.poster.id, f.poster.title); if (f.poster.image) posters.set(f.poster.id, f.poster.image); }
+  for (const p of Object.values(lib.progress)) if (p.poster.type === 'serie' && !ids.has(p.poster.id)) { ids.set(p.poster.id, p.poster.title); if (p.poster.image) posters.set(p.poster.id, p.poster.image); }
   const { batch: watched, nextCursor } = rotatingWindow([...ids.entries()], seen.episodeCursor ?? 0, MAX_WATCHED);
   if (!watched.length) return 0;
 
@@ -105,6 +107,7 @@ export async function checkNewEpisodes(force = false): Promise<number> {
       title: `قسمت جدید «${title}»`,
       body: `${faNum(f.added)} قسمت جدید اضافه شد؛ حالا ${faNum(f.total)} قسمت دارد.`,
       url: `/series/${f.id}`,
+      image: posters.get(f.id),
     });
   }
   return fresh.length;

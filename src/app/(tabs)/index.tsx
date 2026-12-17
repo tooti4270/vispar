@@ -16,7 +16,8 @@ import { ContinueRail, Rail } from '@/components/Rail';
 import { optionsFrom } from '@/filters/filters';
 import { useLayout } from '@/hooks/useLayout';
 import { useDragScroll } from '@/hooks/useDragScroll';
-import { continueWatching, useFavorites, useProgressMap } from '@/library/store';
+import { continueWatching, libraryStore, useFavorites, useProgressMap } from '@/library/store';
+import { recommend } from '@/lib/recommend';
 import { settingsStore } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { isDesktopApp } from '@/update/target';
@@ -58,6 +59,7 @@ export default function Home() {
   }, [movieList, seriesList]);
   const topRated = useMemo(() => [...both].filter((p) => p.imdb > 0).sort((a, b) => b.imdb - a.imdb).slice(0, 20), [both]);
   const cont = useMemo(() => continueWatching(progress).slice(0, 15), [progress]);
+  const picks = useMemo(() => recommend(both, libraryStore.get()), [both, progress, favorites]);
   const myList = useMemo(() => favorites.map((f) => fromSaved(f.poster)), [favorites]);
   const genreRails = useMemo(
     () => genres.slice(0, 3).map((g) => ({ g, items: both.filter((p) => p.genres.some((x) => x.title === g)).slice(0, 20) })).filter((r) => r.items.length >= 4),
@@ -89,6 +91,7 @@ export default function Home() {
         ) : null}
 
         {sections.continueWatching ? <ContinueRail title="ادامه‌ی تماشا" items={cont} seeAll="/library" /> : null}
+        {picks.length ? <Rail title="پیشنهاد برای تو" items={picks} showType /> : null}
         {sections.myList && myList.length ? <Rail title="لیست من" items={myList} seeAll="/library" showType /> : null}
 
         {sections.movies ? (

@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Fragment, useEffect, useState } from 'react';
 import { Linking, Platform, ScrollView, View } from 'react-native';
@@ -402,7 +403,13 @@ export default function Settings() {
         ))}
       </Field>
       <Toggle label="پخش خودکار قسمت بعد" value={s.autoplayNext} onChange={(v) => setSetting('autoplayNext', v)} />
-      <Toggle label="ادامه از جای قبلی بدون پرسش" value={s.autoResume} onChange={(v) => setSetting('autoResume', v)} />
+      <Toggle label="پخش صدا در پس‌زمینه" hint="با خاموش کردن صفحه، صدای فیلم دوبله ادامه پیدا می‌کند" value={s.backgroundAudio} onChange={(v) => setSetting('backgroundAudio', v)} />
+      <Toggle label="کیفیت خودکار" hint="اگر اینترنت کند شد و فیلم گیر کرد، خودش کیفیت را پایین می‌آورد" value={s.autoQuality} onChange={(v) => setSetting('autoQuality', v)} />
+      <Field label="پرش رد کردن تیتراژ" hint="دکمه‌ی «رد کردن تیتراژ» این‌قدر جلو می‌برد و بعد از ۳ ثانیه خودش پنهان می‌شود">
+        {([30, 45, 60, 90] as const).map((n) => (
+          <Chip key={n} label={`${faNum(n)} ثانیه`} selected={s.skipIntroSeconds === n} onPress={() => setSetting('skipIntroSeconds', n)} />
+        ))}
+      </Field>
     </Section>
   );
 
@@ -531,8 +538,20 @@ export default function Settings() {
     </Section>
   );
 
+  const remote = (
+    <Section title="ریموت تلویزیون و مادون قرمز" icon="tv">
+      <Text size={13} color="muted">
+        گوشی ریموت تلویزیون می‌شود (هر دو روی یک وای‌فای): انتخاب فیلم، پخش و توقف، جلو و عقب، صدا، صف پخش و پیشنهاد جمعی. روی تلویزیون کد جفت‌سازی را همین‌جا می‌بینید. اگر گوشی فرستنده‌ی مادون قرمز داشته باشد، ریموت IR هم آنجاست.
+      </Text>
+      <Button label="باز کردن ریموت" icon="tv" variant="surface" onPress={() => router.push('/remote')} />
+    </Section>
+  );
+
   const data = (
-    <Section title="داده‌ها" icon="history">
+    <Section title="داده‌ها و انتقال بین گوشی و تلویزیون" icon="history">
+      <Text size={13} color="muted">
+        ویسپار سرور ندارد، پس همگام‌سازی خودکار نیست: «کپی پشتیبان» را روی گوشی بزنید، متن را به تلویزیون برسانید (مثلاً با پیام‌رسان) و آنجا «بازیابی از کلیپ‌بورد» را بزنید؛ ادامه‌ی تماشا و لیست منتقل می‌شود.
+      </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         <Button label="کپی پشتیبان لیست و تاریخچه" icon="download" variant="surface" onPress={() => void copyBackup()} />
         <Button label="بازیابی از کلیپ‌بورد" icon="refresh" variant="surface" onPress={() => void restoreBackup()} />
@@ -608,12 +627,12 @@ export default function Settings() {
 
   // Sections flow into columns by window width, so a full-screen desktop window is filled rather than
   // showing one narrow strip. Phone, tablet and TV keep a single column.
-  const all = [appearance, homeSection, notifySection, playback, subtitles, downloads, security, data, about];
+  const all = [appearance, homeSection, notifySection, playback, subtitles, downloads, security, remote, data, about];
   const columns =
     cols === 3
-      ? [[appearance, notifySection], [homeSection, playback, downloads], [subtitles, security, data, about]]
+      ? [[appearance, notifySection], [homeSection, playback, downloads], [subtitles, security, remote, data, about]]
       : cols === 2
-        ? [[appearance, homeSection, notifySection], [playback, subtitles, downloads, security, data, about]]
+        ? [[appearance, homeSection, notifySection], [playback, subtitles, downloads, security, remote, data, about]]
         : [all];
 
   return (

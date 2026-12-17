@@ -24,7 +24,7 @@ export const bestSource = (sources: Source[]): Source | null => sortSources(sour
  * file is playable the best full-length file is still returned, and `play()` then routes it to the
  * external-player chooser with an explanation instead of handing it to a decoder that will fail.
  */
-function candidatesFor(sources: Source[], platform?: PlayerPlatform): Source[] {
+export function candidatesFor(sources: Source[], platform?: PlayerPlatform): Source[] {
   if (!platform) return sources;
   const full = sources.filter((s) => !isTrailer(s));
   if (!full.length) return sources; // trailers only: nothing else to offer

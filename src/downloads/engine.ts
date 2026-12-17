@@ -149,6 +149,37 @@ async function downloadsDir(): Promise<string | null> {
   return dir;
 }
 
+/**
+ * Saves the Persian subtitle NEXT TO the finished video as `<name>.fa.srt`.
+ * Honest limit: there is no on-device muxer in this app, so the subtitle is not
+ * embedded into the video file; players that read sidecars (Vispar included) pick it up.
+ * Tries the known URL first, then the conventional names beside the video.
+ */
+async function fetchSubtitleAlongside(item: DownloadItem, localUri: string): Promise<void> {
+  const f = loadFs();
+  if (!f) return;
+  const base = item.url.split(/[?#]/)[0].replace(/\.[a-z0-9]{2,5}$/i, '');
+  const candidates = [item.subtitleUrl, `${base}.fa.srt`, `${base}.srt`, `${base}.fa.vtt`].filter(Boolean) as string[];
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) continue;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length < 20 || bytes.length > 5_000_000) continue;
+      const head = new TextDecoder('utf-8', { fatal: false }).decode(bytes.slice(0, 200));
+      if (!head.includes('-->') && !/WEBVTT/i.test(head)) continue;
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      const target = localUri.replace(/\.[a-z0-9]{2,5}$/i, '.fa.srt');
+      await f.writeAsStringAsync(target, btoa(bin), { encoding: f.EncodingType.Base64 });
+      if (downloadsStore.get().items.some((i) => i.id === item.id)) patch(item.id, { subtitleLocalUri: target });
+      return;
+    } catch {
+      // No subtitle beside this file; the download itself is unaffected.
+    }
+  }
+}
+
 async function fileSizeOnDisk(uri: string): Promise<number> {
   const f = loadFs();
   if (!f) return 0;
@@ -296,6 +327,7 @@ async function runSegmented(item: DownloadItem, dir: string, localUri: string, r
   // A previous run may have finished merging but died before recording it.
   if (segments.every(segmentDone) && (await fileSizeOnDisk(localUri)) === totalBytes && totalBytes > 0) {
     patch(item.id, { status: 'done', localUri, downloadedBytes: totalBytes, totalBytes, segments: null, merging: false, speedBps: null, resumeData: null });
+    void fetchSubtitleAlongside(item, localUri);
     await deleteParts(segments);
     run.segments = null;
     return 'done';
@@ -451,6 +483,7 @@ async function runSegmented(item: DownloadItem, dir: string, localUri: string, r
   // Record done before deleting parts: a kill in between then leaves only orphan part files,
   // never a completed download that looks unfinished.
   patch(item.id, { status: 'done', localUri, downloadedBytes: size, totalBytes: size, segments: null, merging: false, speedBps: null, resumeData: null });
+    void fetchSubtitleAlongside(item, localUri);
   toast(`دانلود «${item.title}» تمام شد`, 'download');
   await deleteParts(segments);
   run.segments = null;
@@ -509,6 +542,7 @@ async function runSingle(item: DownloadItem, localUri: string, run: ActiveRun): 
       return;
     }
     patch(item.id, { status: 'done', localUri: result.uri, downloadedBytes: size, totalBytes: size, resumeData: null, speedBps: null, segments: null });
+    void fetchSubtitleAlongside(item, result.uri);
     toast(`دانلود «${item.title}» تمام شد`, 'download');
   } catch {
     if (!run.stop) {
@@ -602,7 +636,7 @@ export function initDownloads() {
   void Promise.all([downloadsStore.ready, settingsStore.ready]).then(() => pumpDownloads());
 }
 
-export type EnqueueInput = { source: Source; title: string; ctx?: DownloadItem['ctx'] };
+export type EnqueueInput = { source: Source; title: string; ctx?: DownloadItem['ctx']; subtitleUrl?: string };
 
 /** Adds files to the queue. Returns how many were actually added (duplicates are skipped). */
 export function enqueueDownloads(inputs: EnqueueInput[]): number {
@@ -628,6 +662,8 @@ export function enqueueDownloads(inputs: EnqueueInput[]): number {
       merging: false,
       createdAt: Date.now() + fresh.length,
       ctx: input.ctx,
+      subtitleUrl: input.subtitleUrl,
+      subtitleLocalUri: null,
     });
   }
   if (fresh.length) {
@@ -712,5 +748,6 @@ export async function removeDownload(id: string): Promise<void> {
   downloadsStore.set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
   await deleteParts(segments);
   await deleteQuietly(item?.localUri);
+  await deleteQuietly(item?.subtitleLocalUri);
   void pumpDownloads();
 }

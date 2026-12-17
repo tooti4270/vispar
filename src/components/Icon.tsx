@@ -49,7 +49,10 @@ export type IconName =
   | 'bell'
   | 'plus'
   | 'desktop'
-  | 'info';
+  | 'info'
+  | 'lock'
+  | 'unlock'
+  | 'sun';
 
 type Props = { name: IconName; size?: number; color?: keyof Palette | (string & {}); strokeWidth?: number };
 
@@ -232,6 +235,27 @@ export function Icon({ name, size = 22, color = 'text', strokeWidth = 1.8 }: Pro
           <>
             <Path d="M5 5v14l10-7z" fill={c} />
             <Rect x={16.5} y={5} width={2.5} height={14} rx={1} fill={c} />
+          </>
+        );
+      case 'lock':
+        return (
+          <>
+            <Rect {...stroke} x={5} y={11} width={14} height={9} rx={2} />
+            <Path {...stroke} d="M8 11V8a4 4 0 0 1 8 0v3" />
+          </>
+        );
+      case 'unlock':
+        return (
+          <>
+            <Rect {...stroke} x={5} y={11} width={14} height={9} rx={2} />
+            <Path {...stroke} d="M8 11V8a4 4 0 0 1 7.8-1.3" />
+          </>
+        );
+      case 'sun':
+        return (
+          <>
+            <Circle {...stroke} cx={12} cy={12} r={4} />
+            <Path {...stroke} d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19" />
           </>
         );
       case 'trash':

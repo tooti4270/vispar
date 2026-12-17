@@ -16,10 +16,9 @@ describe('continue watching does not open the end screen (#86)', () => {
     expect(player).toMatch(/\.replaceAsync\([\s\S]{0,200}\.then\(\(\) => \{\s*setEnded\(false\);/);
   });
 
-  it('lets the resume prompt keep the focus and the keys', () => {
-    expect(player).toMatch(/hasTVPreferredFocus=\{isTV && entry === 'play' && resumeAt === null\}/);
-    expect(player).toMatch(/isTV && !visible && !menu && resumeAt === null \? \(/);
-    expect(player).toMatch(/if \(resumeAt !== null\) return;/);
+  it('auto-resumes without a prompt (2026-12-17: the prompt timed out and looked like a restart)', () => {
+    expect(player).not.toContain('resumeAt');
+    expect(player).toMatch(/canResume\(saved\)[\s\S]{0,200}seekTo\(saved!\.position\)/);
   });
 });
 
@@ -31,7 +30,7 @@ describe('a TV mouse can seek and bring the controls back (#86)', () => {
   });
 
   it('does not let the focus holder swallow clicks', () => {
-    const holder = player.slice(player.indexOf('isTV && !visible && !menu && resumeAt === null ? ('));
+    const holder = player.slice(player.indexOf('isTV && !visible && !menu ? ('));
     expect(holder.slice(0, 500)).toContain('pointerEvents="none"');
   });
 

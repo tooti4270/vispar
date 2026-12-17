@@ -34,8 +34,12 @@ export type Settings = {
   playerMode: PlayerMode;
   downloaderMode: DownloaderMode;
   autoplayNext: boolean;
-  /** Resume where you left off without asking. */
-  autoResume: boolean;
+  /** Seconds the «رد کردن تیتراژ» button jumps. */
+  skipIntroSeconds: 30 | 45 | 60 | 90;
+  /** Keep audio playing with the screen off / app in background. */
+  backgroundAudio: boolean;
+  /** Drop to a lower quality automatically when buffering stalls. */
+  autoQuality: boolean;
   skipSeconds: 10 | 15 | 30;
   /** How video fills the screen: fit, crop to fill, or stretch. */
   videoFit: VideoFit;
@@ -72,7 +76,9 @@ export const DEFAULT_SETTINGS: Settings = {
   playerMode: 'internal',
   downloaderMode: 'ask',
   autoplayNext: true,
-  autoResume: false,
+  skipIntroSeconds: 60,
+  backgroundAudio: true,
+  autoQuality: true,
   skipSeconds: 10,
   videoFit: 'contain',
   heroAuto: true,
@@ -95,6 +101,9 @@ export function migrateSettings(saved: unknown): Settings {
   const out: Settings = { ...DEFAULT_SETTINGS, ...(s as Partial<Settings>), home: { ...DEFAULT_SETTINGS.home, ...((s.home as object) ?? {}) } };
   if (s.externalPlayer === true && !('playerMode' in s)) out.playerMode = 'ask';
   if (![10, 15, 30].includes(out.skipSeconds)) out.skipSeconds = 10;
+  if (![30, 45, 60, 90].includes(out.skipIntroSeconds)) out.skipIntroSeconds = 60;
+  if (typeof out.backgroundAudio !== 'boolean') out.backgroundAudio = true;
+  if (typeof out.autoQuality !== 'boolean') out.autoQuality = true;
   if (!['contain', 'cover', 'fill'].includes(out.videoFit)) out.videoFit = 'contain';
   // Subtitle settings arrived in 2.3; an older blob has none of them, and a hand-edited or corrupt
   // value must fall back rather than reach the renderer.

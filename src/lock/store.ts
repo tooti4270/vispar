@@ -47,3 +47,8 @@ export async function verifyPin(pin: string): Promise<boolean> {
 export function removePin() {
   lockStore.set({ pin: null });
 }
+
+/** True while the PIN gate is showing; cast commands must not bypass it. */
+let appLocked = false;
+export const setAppLocked = (v: boolean) => { appLocked = v; };
+export const isAppLocked = () => appLocked;
