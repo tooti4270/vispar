@@ -51,7 +51,15 @@ jobs:
         run: npx expo prebuild --platform android --clean
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=${{ matrix.abi == 'x86_64' && 'x86_64' || 'arm64-v8a,armeabi-v7a,x86_64' }}
+        run: |
+          set +e
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=${{ matrix.abi == 'x86_64' && 'x86_64' || 'arm64-v8a,armeabi-v7a,x86_64' }} > /tmp/build.log 2>&1
+          CODE=$?
+          tail -50 /tmp/build.log
+          if [ $CODE -ne 0 ]; then
+            grep -E "^e: |error:|FAILED|What went wrong" -A 4 /tmp/build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit $CODE
         env:
           EXPO_PUBLIC_API_BASE: ${{ secrets.EXPO_PUBLIC_API_BASE }}
       - name: Name the file
