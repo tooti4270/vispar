@@ -168,7 +168,7 @@ export default function PlayerScreen() {
         .catch(() => {});
     };
   }, []);
-  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string }>();
+  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string; pos?: string }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { isTV, isWeb, isWide, width, height: screenH } = useLayout();
@@ -377,6 +377,8 @@ export default function PlayerScreen() {
     if (type === 'serie' && !ctx.episode) return;
     if (resumeCheckedFor.current === key) return;
     resumeCheckedFor.current = key;
+    const handoffPos = Number(params.pos ?? 0);
+    if (handoffPos > 3) { seekTo(handoffPos); return; }
     const saved = getProgress(key);
     if (!canResume(saved)) return;
     // Only seek if we are still near the start; a quality switch mid-film must not jump back.
@@ -864,7 +866,7 @@ export default function PlayerScreen() {
   // ---------- phone remote (TV side): expose controls + state ----------
   const castRef = useRef({ toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx });
   castRef.current = { toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx };
-  useEffect(() => {
+  useFocusEffect(() => {
     registerCastPlayer({
       cmd: (action, arg) => {
         const c = castRef.current;
@@ -895,7 +897,7 @@ export default function PlayerScreen() {
       },
     });
     return () => registerCastPlayer(null);
-  }, []);
+  });
   const big = isTV || isWide;
   const narrow = width < 560;
   const side = Math.max(insets.left, insets.right, 16);

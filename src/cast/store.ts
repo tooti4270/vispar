@@ -31,7 +31,7 @@ export type CastSnapshot = {
   role: 'idle' | 'tv' | 'phone';
   tvCode: string;
   tvIp: string | null;
-  peers: { id: string; name: string; owner: boolean }[];
+  peers: { id: string; name: string; owner: boolean; token: string }[];
   connectedTo: { host: string; name: string } | null;
   isOwner: boolean;
   state: PlayerState;
@@ -41,12 +41,12 @@ export type CastSnapshot = {
   error: string | null;
 };
 
-const persisted = createPersistedStore<{ code: string; remembered: string[]; lastTv: { host: string; name: string } | null }>(
+const persisted = createPersistedStore<{ code: string; remembered: string[]; lastTv: { host: string; name: string } | null; deviceToken: string }>(
   'vispar.cast',
-  { code: '', remembered: [], lastTv: null },
+  { code: '', remembered: [], lastTv: null, deviceToken: '' },
   (s) => {
     const o = (s ?? {}) as { code?: string; remembered?: string[]; lastTv?: { host: string; name: string } | null };
-    return { code: o.code ?? '', remembered: Array.isArray(o.remembered) ? o.remembered : [], lastTv: o.lastTv ?? null };
+    return { code: o.code ?? '', remembered: Array.isArray(o.remembered) ? o.remembered : [], lastTv: o.lastTv ?? null, deviceToken: (o as { deviceToken?: string }).deviceToken ?? '' };
   },
 );
 
@@ -81,7 +81,8 @@ function broadcastState() {
   if (!n || snap.role !== 'tv') return;
   const state = playerHandler?.getState() ?? null;
   set({ state });
-  void n.broadcast(encode({ t: 'state', state, queue: snap.queue, suggestions: snap.suggestions }));
+  const msg = encode({ t: 'state', state, queue: snap.queue, suggestions: snap.suggestions, ownerToken: snap.peers.find((p) => p.owner)?.token ?? null });
+  for (const peer of snap.peers) void n.sendTo(peer.id, msg);
 }
 let stateTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -96,28 +97,29 @@ export function castPlayNextFromQueue(): boolean {
 }
 
 function openOnTv(req: PlayRequest) {
-  router.push({
-    pathname: '/player',
-    params: {
-      type: req.type, id: String(req.id), title: req.title,
-      ...(req.s !== undefined ? { s: String(req.s) } : {}),
-      ...(req.e !== undefined ? { e: String(req.e) } : {}),
-    },
-  });
+  const params = {
+    type: req.type, id: String(req.id), title: req.title,
+    ...(req.s !== undefined ? { s: String(req.s) } : {}),
+    ...(req.e !== undefined ? { e: String(req.e) } : {}),
+    ...(req.position && req.position > 3 ? { pos: String(Math.floor(req.position)) } : {}),
+  };
+  // Replace instead of stacking player screens when one is already open.
+  if (playerHandler) router.replace({ pathname: '/player', params });
+  else router.push({ pathname: '/player', params });
 }
 
 // ---------- TV side ----------
 let tvStarted = false;
+const wrongCodeFails = new Map<string, number>();
+const voters = new Map<string, Set<string>>();
 export async function startTvReceiver() {
   const n = castNative();
   if (!n || tvStarted || Platform.OS !== 'android') return;
   tvStarted = true;
   await persisted.ready;
-  let code = persisted.get().code;
-  if (!code) {
-    code = String(Math.floor(1000 + Math.random() * 9000));
-    persisted.set((s) => ({ ...s, code }));
-  }
+  // Fresh pairing code on every app start; remembered phones reconnect by token.
+  const code = String(Math.floor(1000 + Math.random() * 9000));
+  persisted.set((s) => ({ ...s, code }));
   try {
     await n.startServer(CAST_PORT);
     await n.startDiscoveryResponder('تلویزیون ویسپار', CAST_PORT);
@@ -133,7 +135,7 @@ export async function startTvReceiver() {
       }
     });
     if (stateTimer) clearInterval(stateTimer);
-    stateTimer = setInterval(broadcastState, 1000);
+    stateTimer = setInterval(() => { if (snap.peers.length) broadcastState(); }, 1000);
   } catch {
     tvStarted = false;
     set({ error: 'گیرنده‌ی ریموت روی این دستگاه شروع نشد' });
@@ -146,25 +148,37 @@ function onTvMessage(peerId: string, data: string) {
   if (!n || !m) return;
   const peer = snap.peers.find((p) => p.id === peerId);
   if (m.t === 'hello') {
-    const name = String(m.name ?? 'گوشی');
-    const remembered = persisted.get().remembered.includes(name);
+    const name = String(m.name ?? 'گوشی').slice(0, 40);
+    const token = String(m.token ?? '');
+    const remembered = token.length >= 16 && persisted.get().remembered.includes(token);
     if (String(m.code ?? '') !== snap.tvCode && !remembered) {
+      const fails = (wrongCodeFails.get(peerId) ?? 0) + 1;
+      wrongCodeFails.set(peerId, fails);
       void n.sendTo(peerId, encode({ t: 'denied', reason: 'کد جفت‌سازی اشتباه است' }));
+      if (fails >= 5) void n.disconnect(peerId);
       return;
     }
-    if (!remembered) persisted.set((s) => ({ ...s, remembered: [...s.remembered, name].slice(-10) }));
-    const owner = snap.peers.length === 0;
-    set({ peers: [...snap.peers.filter((p) => p.id !== peerId), { id: peerId, name, owner }] });
+    if (token && !remembered) persisted.set((s) => ({ ...s, remembered: [...s.remembered, token].slice(-10) }));
+    const existing = snap.peers.find((p) => p.token === token && token);
+    const others = snap.peers.filter((p) => p.id !== peerId && p !== existing);
+    if (existing && existing.id !== peerId) void n.disconnect(existing.id);
+    const owner = existing?.owner ?? others.length === 0;
+    set({ peers: [...others, { id: peerId, name, owner, token }] });
     void n.sendTo(peerId, encode({ t: 'welcome', owner, state: playerHandler?.getState() ?? null, queue: snap.queue, suggestions: snap.suggestions }));
     toast(`${name} به تلویزیون وصل شد`, 'check');
     return;
   }
   if (!peer) return; // not paired: ignore everything else
-  const ownerOnly = ['cmd', 'play', 'queuePlay', 'search', 'touch', 'message'];
+  const ownerOnly = ['cmd', 'play', 'queueAdd', 'queuePlay', 'search', 'touch', 'message'];
   if (ownerOnly.includes(m.t) && !peer.owner) {
     void n.sendTo(peerId, encode({ t: 'denied', reason: 'فقط صاحب ریموت می‌تواند کنترل کند؛ می‌توانید پیشنهاد بدهید' }));
     return;
   }
+  const validReq = (r: unknown): r is PlayRequest => {
+    const q = r as PlayRequest;
+    return !!q && (q.type === 'movie' || q.type === 'serie') && Number.isFinite(q.id) && typeof q.title === 'string';
+  };
+  if (['play', 'queueAdd', 'suggest'].includes(m.t) && !validReq(m.req)) return;
   switch (m.t) {
     case 'cmd':
       playerHandler?.cmd(String(m.action), m.arg as number | string | undefined);
@@ -186,6 +200,10 @@ function onTvMessage(peerId: string, data: string) {
     }
     case 'vote': {
       const qid = String(m.qid);
+      const seen = voters.get(qid) ?? new Set<string>();
+      if (seen.has(peer.token || peer.id)) break;
+      seen.add(peer.token || peer.id);
+      voters.set(qid, seen);
       set({
         suggestions: snap.suggestions.map((s) => (s.qid === qid ? { ...s, votes: s.votes + 1 } : s)).sort((a, b) => b.votes - a.votes),
         queue: snap.queue.map((s) => (s.qid === qid ? { ...s, votes: s.votes + 1 } : s)),
@@ -215,13 +233,18 @@ function onTvMessage(peerId: string, data: string) {
 
 // ---------- phone side ----------
 let phonePeerId: string | null = null;
+let phoneListeners = false;
+let discoverListener = false;
 export function discoverTvs() {
   const n = castNative();
   if (!n) return;
   set({ discovered: [], error: null });
-  n.addListener('onDiscover', (e: { host: string; name: string; port: number }) => {
-    if (!snap.discovered.some((d) => d.host === e.host)) set({ discovered: [...snap.discovered, e] });
-  });
+  if (!discoverListener) {
+    discoverListener = true;
+    n.addListener('onDiscover', (e: { host: string; name: string; port: number }) => {
+      if (!snap.discovered.some((d) => d.host === e.host)) set({ discovered: [...snap.discovered, e] });
+    });
+  }
   void n.discover();
 }
 
@@ -229,26 +252,42 @@ export async function connectToTv(host: string, name: string, code: string, phon
   const n = castNative();
   if (!n) { set({ error: 'ریموت فقط روی اندروید کار می‌کند' }); return false; }
   try {
+    if (phonePeerId) { void n.disconnect(phonePeerId); phonePeerId = null; }
+    await persisted.ready;
+    let token = persisted.get().deviceToken;
+    if (!token) {
+      token = Array.from({ length: 24 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+      persisted.set((s) => ({ ...s, deviceToken: token }));
+    }
     phonePeerId = await n.connect(host, CAST_PORT);
     set({ role: 'phone', connectedTo: { host, name }, error: null });
-    n.addListener('onMessage', (e: { peerId: string; data: string }) => {
+    if (!phoneListeners) {
+      phoneListeners = true;
+      n.addListener('onMessage', (e: { peerId: string; data: string }) => {
       if (e.peerId !== phonePeerId) return;
       const m = decode(e.data);
       if (!m) return;
       if (m.t === 'welcome') {
         set({ isOwner: !!m.owner, state: (m.state as PlayerState) ?? null, queue: (m.queue as QueueItem[]) ?? [], suggestions: (m.suggestions as QueueItem[]) ?? [] });
-        persisted.set((s) => ({ ...s, lastTv: { host, name } }));
+        if (snap.connectedTo) persisted.set((s) => ({ ...s, lastTv: snap.connectedTo }));
       } else if (m.t === 'state') {
-        set({ state: (m.state as PlayerState) ?? null, queue: (m.queue as QueueItem[]) ?? snap.queue, suggestions: (m.suggestions as QueueItem[]) ?? snap.suggestions });
+        set({
+          state: (m.state as PlayerState) ?? null,
+          queue: (m.queue as QueueItem[]) ?? snap.queue,
+          suggestions: (m.suggestions as QueueItem[]) ?? snap.suggestions,
+          isOwner: !!m.ownerToken && m.ownerToken === persisted.get().deviceToken,
+        });
       } else if (m.t === 'denied') {
-        set({ error: String(m.reason ?? 'اتصال رد شد') });
+        set({ error: String(m.reason ?? 'اتصال رد شد'), connectedTo: null, isOwner: false });
         toast(String(m.reason ?? 'اتصال رد شد'), 'alert');
+        if (phonePeerId) { void n.disconnect(phonePeerId); phonePeerId = null; }
       }
     });
-    n.addListener('onPeer', (e: { peerId: string; connected: boolean }) => {
-      if (e.peerId === phonePeerId && !e.connected) set({ connectedTo: null, state: null, error: 'اتصال به تلویزیون قطع شد' });
-    });
-    await n.sendTo(phonePeerId, encode({ t: 'hello', name: phoneName, code }));
+      n.addListener('onPeer', (e: { peerId: string; connected: boolean }) => {
+        if (e.peerId === phonePeerId && !e.connected) set({ connectedTo: null, state: null, error: 'اتصال به تلویزیون قطع شد' });
+      });
+    }
+    await n.sendTo(phonePeerId, encode({ t: 'hello', name: phoneName, code, token }));
     return true;
   } catch {
     set({ error: 'به تلویزیون وصل نشد؛ وای‌فای هر دو یکی باشد' });
@@ -256,6 +295,12 @@ export async function connectToTv(host: string, name: string, code: string, phon
   }
 }
 
+export function disconnectFromTv() {
+  const n = castNative();
+  if (n && phonePeerId) void n.disconnect(phonePeerId);
+  phonePeerId = null;
+  set({ connectedTo: null, state: null, isOwner: false, error: null });
+}
 export function castSend(m: Msg) {
   const n = castNative();
   if (n && phonePeerId) void n.sendTo(phonePeerId, encode(m));

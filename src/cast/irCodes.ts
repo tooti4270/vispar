@@ -31,7 +31,7 @@ type Brand = { id: string; name: string; freq: number; pattern: (code: number) =
 
 export const IR_BRANDS: Brand[] = [
   {
-    id: 'samsung', name: 'سامسونگ', freq: 38000, pattern: (c) => necPattern(c),
+    id: 'samsung', name: 'سامسونگ', freq: 38000, pattern: (c) => necPattern(c, 4500, 4500),
     codes: {
       power: 0xe0e040bf, volUp: 0xe0e0e01f, volDown: 0xe0e0d02f, mute: 0xe0e0f00f,
       chUp: 0xe0e048b7, chDown: 0xe0e008f7, input: 0xe0e0807f, up: 0xe0e006f9, down: 0xe0e08679,
@@ -50,7 +50,7 @@ export const IR_BRANDS: Brand[] = [
     id: 'sony', name: 'سونی', freq: 40000, pattern: (c) => sircPattern(c, 12),
     codes: {
       power: 0xa90, volUp: 0x490, volDown: 0xc90, mute: 0x290, chUp: 0x090, chDown: 0x890,
-      input: 0xa50, up: 0x2f0, down: 0xaf0, left: 0x2d0, right: 0xcd0, ok: 0xa70, back: 0x62e, home: 0x60, menu: 0x890 + 0x100,
+      input: 0xa50, up: 0x2f0, down: 0xaf0, left: 0x2d0, right: 0xcd0, ok: 0xa70, back: 0x62e, home: 0x60,
     },
   },
   {

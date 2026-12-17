@@ -23,7 +23,7 @@ export function castNative(): CastNative | null {
   if (Platform.OS !== 'android') return (cached = null);
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { requireNativeModule } = require('expo-modules-core') as typeof import('expo-modules-core');
+    const { requireNativeModule } = require('expo') as typeof import('expo');
     cached = requireNativeModule('VisparNative') as CastNative;
   } catch {
     cached = null;

@@ -42,10 +42,19 @@ class VisparNativeModule : Module() {
     emit("onPeer", mapOf("peerId" to id, "connected" to true, "host" to socket.inetAddress.hostAddress))
     thread(isDaemon = true) {
       try {
+        socket.keepAlive = true
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+        val sb = StringBuilder()
         while (true) {
-          val line = reader.readLine() ?: break
-          if (line.isNotBlank()) emit("onMessage", mapOf("peerId" to id, "data" to line))
+          val ch = reader.read()
+          if (ch < 0) break
+          if (ch == '\n'.code) {
+            val line = sb.toString(); sb.setLength(0)
+            if (line.isNotBlank()) emit("onMessage", mapOf("peerId" to id, "data" to line))
+          } else {
+            sb.append(ch.toChar())
+            if (sb.length > 65536) break // oversized line: drop the peer
+          }
         }
       } catch (_: Exception) {
       } finally {
@@ -83,7 +92,8 @@ class VisparNativeModule : Module() {
         while (!srv.isClosed) {
           try {
             val socket = srv.accept()
-            registerPeer("p${System.nanoTime()}", socket)
+            if (sockets.size >= 8) { try { socket.close() } catch (_: Exception) {} }
+            else registerPeer("p${System.nanoTime()}", socket)
           } catch (_: Exception) { break }
         }
       }
@@ -122,6 +132,7 @@ class VisparNativeModule : Module() {
       udpResponder?.close()
       val ctx = appContext.reactContext ?: return@AsyncFunction
       val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+      try { multicastLock?.release() } catch (_: Exception) {}
       multicastLock = wifi?.createMulticastLock("vispar")?.apply { setReferenceCounted(true); acquire() }
       val sock = DatagramSocket(47831)
       sock.broadcast = true
@@ -175,6 +186,16 @@ class VisparNativeModule : Module() {
           try { sock.close() } catch (_: Exception) {}
         }
       }
+    }
+
+    OnDestroy {
+      try { server?.close() } catch (_: Exception) {}
+      try { udpResponder?.close() } catch (_: Exception) {}
+      try { udpListener?.close() } catch (_: Exception) {}
+      for ((_, s) in sockets) try { s.close() } catch (_: Exception) {}
+      sockets.clear(); peers.clear()
+      try { multicastLock?.release() } catch (_: Exception) {}
+      multicastLock = null
     }
 
     // ---------- IR blaster ----------

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSearch } from '@/api/hooks';
 import { IR_BRANDS, IR_LABELS, irAvailable, sendIr, type IrAction } from '@/cast/ir';
-import { castCmd, castSend, connectToTv, discoverTvs, lastTv, useCast } from '@/cast/store';
+import { castCmd, castSend, connectToTv, disconnectFromTv, discoverTvs, lastTv, useCast } from '@/cast/store';
 import { Button } from '@/components/Button';
 import { Focusable } from '@/components/Focusable';
 import { Icon } from '@/components/Icon';
@@ -79,6 +79,7 @@ export default function RemoteScreen() {
         <>
           <View style={section}>
             <Text size={16} weight={700}>{cast.connectedTo ? `وصل به ${cast.connectedTo.name}${cast.isOwner ? ' — صاحب ریموت' : ' — مهمان (فقط پیشنهاد و رأی)'}` : 'اتصال به تلویزیون'}</Text>
+            {cast.connectedTo ? <Button label="قطع اتصال" icon="close" variant="surface" onPress={disconnectFromTv} /> : null}
             {!cast.connectedTo ? (
               <>
                 <Text size={14} color="muted">تلویزیون‌های پیدا شده روی وای‌فای:</Text>
@@ -118,7 +119,7 @@ export default function RemoteScreen() {
                           label="ادامه روی گوشی"
                           icon="pip"
                           variant="surface"
-                          onPress={() => router.push({ pathname: '/player', params: { type: st.play!.type, id: String(st.play!.id), title: st.play!.title, ...(st.play!.s !== undefined ? { s: String(st.play!.s) } : {}), ...(st.play!.e !== undefined ? { e: String(st.play!.e) } : {}) } })}
+                          onPress={() => router.push({ pathname: '/player', params: { type: st.play!.type, id: String(st.play!.id), title: st.play!.title, ...(st.play!.s !== undefined ? { s: String(st.play!.s) } : {}), ...(st.play!.e !== undefined ? { e: String(st.play!.e) } : {}), ...(st.position > 3 ? { pos: String(Math.floor(st.position)) } : {}) } })}
                         />
                       ) : null}
                     </View>
