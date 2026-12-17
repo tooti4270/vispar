@@ -12,6 +12,9 @@ export type CastNative = {
   startDiscoveryResponder(name: string, tcpPort: number): Promise<void>;
   stopDiscoveryResponder(): Promise<void>;
   discover(): Promise<void>;
+  /** Register a local file for LAN HTTP streaming (Range/seek) and return its token URL, or null. */
+  serveFile(path: string, peerHost?: string | null): Promise<string | null>;
+  stopFileServer(): Promise<void>;
   irAvailable(): Promise<boolean>;
   irTransmit(frequency: number, pattern: number[]): Promise<void>;
   addListener(event: string, cb: (e: never) => void): { remove(): void };

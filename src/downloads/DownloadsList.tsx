@@ -1,6 +1,8 @@
 import { router } from 'expo-router';
 import { View } from 'react-native';
 
+import { playDownloadOnTv } from '@/cast/fileServer';
+import { useIsCastOwner } from '@/cast/store';
 import { Focusable } from '@/components/Focusable';
 import { Icon, type IconName } from '@/components/Icon';
 import { EmptyState } from '@/components/States';
@@ -67,6 +69,7 @@ function playDownloaded(item: DownloadItem) {
 
 function DownloadRow({ item }: { item: DownloadItem }) {
   const { colors } = useTheme();
+  const isCastOwner = useIsCastOwner();
   const pct = downloadProgress(item);
   const size = item.totalBytes ? formatBytes(item.totalBytes) : '';
   const doneSize = item.downloadedBytes ? formatBytes(item.downloadedBytes) : '';
@@ -94,6 +97,9 @@ function DownloadRow({ item }: { item: DownloadItem }) {
           </Text>
         </View>
         {item.status === 'done' ? <SmallButton icon="play" label={`پخش ${item.title}`} onPress={() => playDownloaded(item)} /> : null}
+        {item.status === 'done' && isCastOwner ? (
+          <SmallButton icon="tv" label="پخش روی تلویزیون" onPress={() => void playDownloadOnTv(item)} />
+        ) : null}
         {item.status === 'downloading' || item.status === 'queued' ? (
           <SmallButton icon="pause" label={`توقف دانلود ${item.title}`} onPress={() => void pauseDownload(item.id)} />
         ) : null}

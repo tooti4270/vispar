@@ -20,9 +20,9 @@ import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
 import { useSetting } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
-import { castSend, useIsCastOwner } from '@/cast/store';
+import { castPlay, castSources, useIsCastOwner } from '@/cast/store';
 import { detailSyncUi } from '@/cast/sync';
-import { useUiSync } from '@/cast/useUiSync';
+import { makeScrollHandler, useUiSync } from '@/cast/useUiSync';
 
 function Spec({ label, value }: { label: string; value: string }) {
   const { colors } = useTheme();
@@ -60,6 +60,8 @@ export default function MovieScreen() {
       [movie],
     ),
   );
+  // Mirror scrolling to the TV, composed with the status-bar scrim handler.
+  const onScroll = useMemo(() => makeScrollHandler(scrim.onScroll, `detail:movie:${id}`), [scrim.onScroll, id]);
 
   if (q.isLoading) return <DetailLoading />;
   if (!movie) return <NotFound />;
@@ -72,7 +74,7 @@ export default function MovieScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
     <DetailTopNav />
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: 48 }} onScroll={scrim.onScroll} scrollEventThrottle={32}>
+    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: 48 }} onScroll={onScroll} scrollEventThrottle={16}>
       <DetailHeader
         poster={movie}
         actions={
@@ -93,7 +95,12 @@ export default function MovieScreen() {
                 variant="surface"
                 size="lg"
                 onPress={() =>
-                  castSend({ t: 'play', req: { type: 'movie', id: movie.id, title: movie.title, ...(resumable ? { position: saved!.position } : {}) } })
+                  castPlay({
+                    type: 'movie', id: movie.id, title: movie.title,
+                    // The phone already resolved the sources; the TV may not find this title itself.
+                    sources: castSources(movie.sources, src?.url),
+                    ...(resumable ? { position: saved!.position } : {}),
+                  })
                 }
               />
             ) : null}

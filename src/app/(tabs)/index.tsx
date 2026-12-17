@@ -19,8 +19,8 @@ import { useDragScroll } from '@/hooks/useDragScroll';
 import { continueWatching, libraryStore, useFavorites, useProgressMap } from '@/library/store';
 import { recommend } from '@/lib/recommend';
 import { settingsStore } from '@/settings/store';
-import { homeSyncUi } from '@/cast/sync';
-import { useUiSync } from '@/cast/useUiSync';
+import { homeSyncUi, SYNC_CAPS } from '@/cast/sync';
+import { makeScrollHandler, useUiSync } from '@/cast/useUiSync';
 import { useTheme } from '@/theme/ThemeProvider';
 import { isDesktopApp } from '@/update/target';
 
@@ -70,23 +70,40 @@ export default function Home() {
   const phone = bp === 'phone' || bp === 'tablet';
 
   // Mirror the same rails (same order/toggles) to a connected TV; capped in the builder.
-  const syncUi = useMemo(
-    () =>
-      homeSyncUi([
-        ...(sections.continueWatching && cont.length ? [{ title: 'ادامه‌ی تماشا', items: cont.map((p) => p.poster) }] : []),
-        ...(picks.length ? [{ title: 'پیشنهاد برای تو', items: picks }] : []),
-        ...(sections.myList && myList.length ? [{ title: 'لیست من', items: myList }] : []),
-        ...(sections.movies ? [{ title: 'تازه‌ترین فیلم‌ها', items: movieList }] : []),
-        ...(sections.series ? [{ title: 'سریال‌های جدید', items: seriesList }] : []),
-        ...(sections.topRated && topRated.length >= 4 ? [{ title: 'برترین‌ها از نظر IMDb', items: topRated }] : []),
-        ...(sections.genres ? genreRails.map((r) => ({ title: r.g, items: r.items })) : []),
-      ]),
+  // Each rail carries a stable key so its on-screen row can report horizontal scroll
+  // against its *descriptor* index: the sanitizer drops empty rails and caps the count,
+  // so screen order and descriptor order differ whenever a rail is empty or past the cap.
+  const syncRails = useMemo(
+    () => [
+      ...(sections.continueWatching && cont.length ? [{ key: 'continue', title: 'ادامه‌ی تماشا', items: cont.map((p) => p.poster) }] : []),
+      ...(picks.length ? [{ key: 'picks', title: 'پیشنهاد برای تو', items: picks }] : []),
+      ...(sections.myList && myList.length ? [{ key: 'myList', title: 'لیست من', items: myList }] : []),
+      ...(sections.movies ? [{ key: 'movies', title: 'تازه‌ترین فیلم‌ها', items: movieList }] : []),
+      ...(sections.series ? [{ key: 'series', title: 'سریال‌های جدید', items: seriesList }] : []),
+      ...(sections.topRated && topRated.length >= 4 ? [{ key: 'topRated', title: 'برترین‌ها از نظر IMDb', items: topRated }] : []),
+      ...(sections.genres ? genreRails.map((r) => ({ key: `genre:${r.g}`, title: r.g, items: r.items })) : []),
+    ],
     [sections, cont, picks, myList, movieList, seriesList, topRated, genreRails],
   );
+  const syncUi = useMemo(() => homeSyncUi(syncRails), [syncRails]);
   useUiSync(syncUi);
+  const syncRailIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    syncRails
+      .filter((r) => r.items.length > 0)
+      .slice(0, SYNC_CAPS.rails)
+      .forEach((r, i) => map.set(r.key, i));
+    return map;
+  }, [syncRails]);
+  const onScroll = useMemo(() => makeScrollHandler(undefined, 'home'), []);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: phone ? insets.top : 0, paddingBottom: 40 }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{ paddingTop: phone ? insets.top : 0, paddingBottom: 40 }}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+    >
       {phone ? (
         <View style={{ height: 60, paddingHorizontal: gutter, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Logo size={30} />
@@ -108,9 +125,9 @@ export default function Home() {
           </ScrollView>
         ) : null}
 
-        {sections.continueWatching ? <ContinueRail title="ادامه‌ی تماشا" items={cont} seeAll="/library" /> : null}
-        {picks.length ? <Rail title="پیشنهاد برای تو" items={picks} showType /> : null}
-        {sections.myList && myList.length ? <Rail title="لیست من" items={myList} seeAll="/library" showType /> : null}
+        {sections.continueWatching ? <ContinueRail title="ادامه‌ی تماشا" items={cont} seeAll="/library" syncRailIndex={syncRailIndex.get('continue')} /> : null}
+        {picks.length ? <Rail title="پیشنهاد برای تو" items={picks} showType syncRailIndex={syncRailIndex.get('picks')} /> : null}
+        {sections.myList && myList.length ? <Rail title="لیست من" items={myList} seeAll="/library" showType syncRailIndex={syncRailIndex.get('myList')} /> : null}
 
         {sections.movies ? (
           <Rail
@@ -121,6 +138,7 @@ export default function Home() {
             onRetry={() => movies.refetch()}
             seeAll="/movies"
             firstFocused={false}
+            syncRailIndex={syncRailIndex.get('movies')}
             onEndReached={() => movies.hasNextPage && !movies.isFetchingNextPage && movies.fetchNextPage()}
           />
         ) : null}
@@ -132,11 +150,12 @@ export default function Home() {
             error={series.error}
             onRetry={() => series.refetch()}
             seeAll="/series"
+            syncRailIndex={syncRailIndex.get('series')}
             onEndReached={() => series.hasNextPage && !series.isFetchingNextPage && series.fetchNextPage()}
           />
         ) : null}
-        {sections.topRated && topRated.length >= 4 ? <Rail title="برترین‌ها از نظر IMDb" subtitle="از میان فیلم‌ها و سریال‌های تازه" items={topRated} showType /> : null}
-        {sections.genres ? genreRails.map((r) => <Rail key={r.g} title={r.g} items={r.items} showType />) : null}
+        {sections.topRated && topRated.length >= 4 ? <Rail title="برترین‌ها از نظر IMDb" subtitle="از میان فیلم‌ها و سریال‌های تازه" items={topRated} showType syncRailIndex={syncRailIndex.get('topRated')} /> : null}
+        {sections.genres ? genreRails.map((r) => <Rail key={r.g} title={r.g} items={r.items} showType syncRailIndex={syncRailIndex.get(`genre:${r.g}`)} />) : null}
       </View>
 
       {/* The footer is the website's: download links and install prompts mean nothing inside the installed desktop app. */}

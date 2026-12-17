@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Poster } from '@/api/types';
-import { detailSyncUi, gridSyncUi, homeSyncUi, sanitizeSyncUi, syncKey, SYNC_CAPS, toSyncItem } from '@/cast/sync';
+import {
+  detailSyncUi,
+  downloadsSyncUi,
+  gridSyncUi,
+  homeSyncUi,
+  sanitizeScroll,
+  sanitizeSyncUi,
+  scrollFraction,
+  syncKey,
+  SYNC_CAPS,
+  toSyncItem,
+} from '@/cast/sync';
+import type { DownloadItem } from '@/downloads/queue';
 
 const poster = (id: number, over: Partial<Poster> = {}): Poster => ({
   id,
@@ -34,7 +46,7 @@ describe('sync descriptor builders', () => {
   });
 
   it('grid caps items and carries the live query', () => {
-    const ui = gridSyncUi('جستجو', many(100), 'شهر');
+    const ui = gridSyncUi('جستجو', many(200), 'شهر');
     if (ui.kind !== 'grid') throw new Error('kind');
     expect(ui.items).toHaveLength(SYNC_CAPS.gridItems);
     expect(ui.query).toBe('شهر');
@@ -117,5 +129,103 @@ describe('sanitizeSyncUi on untrusted network input', () => {
     expect(syncKey(a)).toBe(syncKey(b));
     expect(syncKey(null)).toBe('null');
     expect(syncKey(gridSyncUi('t', many(1)))).not.toBe(syncKey(gridSyncUi('t', many(2))));
+  });
+});
+
+const download = (id: string, over: Partial<DownloadItem> = {}): DownloadItem => ({
+  id,
+  url: 'https://host.example/file.mkv',
+  title: `Download ${id}`,
+  quality: '1080p',
+  fileName: `${id}.mkv`,
+  localUri: null,
+  status: 'downloading',
+  downloadedBytes: 25,
+  totalBytes: 100,
+  resumeData: null,
+  createdAt: 1,
+  subtitleLocalUri: null,
+  ...over,
+});
+
+describe('downloads descriptor', () => {
+  it('builder maps progress/playable/subtitle and never carries paths or URLs', () => {
+    const ui = downloadsSyncUi([
+      download('a'),
+      download('b', { status: 'done', downloadedBytes: 100, localUri: 'file:///phone/b.mkv', subtitleLocalUri: 'file:///phone/b.fa.srt' }),
+      download('c', { status: 'queued', downloadedBytes: 0, totalBytes: 0 }),
+      download('d', { status: 'done', localUri: null }),
+    ]);
+    if (ui.kind !== 'downloads') throw new Error('kind');
+    expect(ui.items).toEqual([
+      { id: 'a', title: 'Download a', quality: '1080p', status: 'downloading', progress: 0.25, playable: false, hasSubtitle: false },
+      { id: 'b', title: 'Download b', quality: '1080p', status: 'done', progress: 1, playable: true, hasSubtitle: true },
+      { id: 'c', title: 'Download c', quality: '1080p', status: 'queued', progress: null, playable: false, hasSubtitle: false },
+      { id: 'd', title: 'Download d', quality: '1080p', status: 'done', progress: 1, playable: false, hasSubtitle: false },
+    ]);
+    expect(JSON.stringify(ui)).not.toContain('file://');
+    expect(JSON.stringify(ui)).not.toContain('host.example');
+  });
+
+  it('builder caps at 50 items', () => {
+    const ui = downloadsSyncUi(Array.from({ length: 80 }, (_, i) => download(`d${i}`)));
+    if (ui.kind !== 'downloads') throw new Error('kind');
+    expect(ui.items).toHaveLength(SYNC_CAPS.downloadItems);
+  });
+
+  it('sanitizer drops garbage, clamps progress and caps strings', () => {
+    const long = 'a'.repeat(5000);
+    const ui = sanitizeSyncUi({
+      kind: 'downloads',
+      items: [
+        { id: 'ok', title: long, quality: long, status: 'paused', progress: 7, playable: 'yes', hasSubtitle: 1 },
+        { id: 'ok', title: 'dupe', status: 'done', progress: 1, playable: true, hasSubtitle: true },
+        { id: '', title: 'no id', status: 'done' },
+        { id: 'bad-status', title: 'x', status: 'exploded', progress: 0.5 },
+        { id: 'neg', title: 'x', status: 'error', progress: -2 },
+        { id: 'nan', title: 'x', status: 'queued', progress: NaN },
+        null,
+        'junk',
+      ],
+    });
+    if (ui?.kind !== 'downloads') throw new Error('kind');
+    expect(ui.items.map((i) => i.id)).toEqual(['ok', 'neg', 'nan']);
+    expect(ui.items[0].title).toHaveLength(SYNC_CAPS.title);
+    expect(ui.items[0].quality).toHaveLength(SYNC_CAPS.quality);
+    expect(ui.items[0].progress).toBe(1);
+    expect(ui.items[0].playable).toBe(false); // only literal true counts
+    expect(ui.items[0].hasSubtitle).toBe(false);
+    expect(ui.items[1].progress).toBe(0);
+    expect(ui.items[2].progress).toBeNull();
+    expect(sanitizeSyncUi({ kind: 'downloads' })).toBeNull();
+    expect(sanitizeSyncUi({ kind: 'downloads', items: 'nope' })).toBeNull();
+  });
+});
+
+describe('scroll sync', () => {
+  it('scrollFraction is offset over the scrollable range, clamped', () => {
+    expect(scrollFraction(0, 1000, 200)).toBe(0);
+    expect(scrollFraction(400, 1000, 200)).toBe(0.5);
+    expect(scrollFraction(800, 1000, 200)).toBe(1);
+    expect(scrollFraction(9999, 1000, 200)).toBe(1); // overscroll
+    expect(scrollFraction(-50, 1000, 200)).toBe(0); // bounce
+    expect(scrollFraction(10, 200, 200)).toBe(0); // nothing to scroll
+    expect(scrollFraction(10, 100, 200)).toBe(0);
+    expect(scrollFraction(NaN, 1000, 200)).toBe(0);
+  });
+
+  it('sanitizeScroll clamps, caps rails and preserves rail indices', () => {
+    expect(sanitizeScroll({ t: 'scroll', y: 0.5, rails: [0, 0.25, 2, -1, 'junk', 0.9, 0.9, 0.9, 0.9, 0.9] })).toEqual({
+      y: 0.5,
+      rails: [0, 0.25, 1, 0, 0, 0.9, 0.9, 0.9],
+    });
+    expect(sanitizeScroll({ y: 42 })).toEqual({ y: 1, rails: [] });
+    expect(sanitizeScroll({ y: -1, rails: 'nope' })).toEqual({ y: 0, rails: [] });
+  });
+
+  it('sanitizeScroll rejects garbage instead of throwing', () => {
+    for (const raw of [null, undefined, 42, 'scroll', [], {}, { y: '0.5' }, { y: NaN }, { y: Infinity }, { rails: [0.5] }]) {
+      expect(sanitizeScroll(raw)).toBeNull();
+    }
   });
 });

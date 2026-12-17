@@ -18,7 +18,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NotFound } from '@/components/NotFound';
 import { Text } from '@/components/Text';
 import { toast } from '@/components/Toast';
-import { castPlayNextFromQueue, registerCastPlayer } from '@/cast/store';
+import { castHandoffSources, castPlayNextFromQueue, registerCastPlayer } from '@/cast/store';
 import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
 import { download, playInternal } from '@/external/actions';
 import { copyLink } from '@/external/launch';
@@ -181,7 +181,7 @@ export default function PlayerScreen() {
         .catch(() => {});
     };
   }, []);
-  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string; pos?: string }>();
+  const params = useLocalSearchParams<{ url?: string; q?: string; title?: string; type?: string; id?: string; s?: string; e?: string; pos?: string; subtitleUrl?: string }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { isTV, isWeb, isWide, width, height: screenH } = useLayout();
@@ -199,13 +199,21 @@ export default function PlayerScreen() {
   const ctx = usePlayContext(type, id, sIdx, eIdx);
 
   const fallbackSource = useMemo<Source | null>(() => (params.url ? { id: 0, quality: params.q ?? '', type: '', url: params.url } : null), [params.url, params.q]);
-  const sources = useMemo(() => (ctx.sources.length ? sortSources(ctx.sources) : fallbackSource ? [fallbackSource] : []), [ctx.sources, fallbackSource]);
+  const sources = useMemo(() => {
+    if (ctx.sources.length) return sortSources(ctx.sources);
+    // Cast play: every source the phone carried, so a dead first link can fall back.
+    const carried = castHandoffSources(type, id).map((c, i) => ({ id: -1 - i, quality: c.quality, type: c.type ?? '', url: c.url }));
+    if (carried.length) return carried;
+    return fallbackSource ? [fallbackSource] : [];
+  }, [ctx.sources, fallbackSource, type, id]);
   const [current, setCurrent] = useState<Source | null>(fallbackSource);
   useEffect(() => {
     // Opened without a URL (e.g. from "continue watching"): use the default quality once known.
     if (!current && ctx.sources.length) setCurrent(pickSource(ctx.sources, getSettings().defaultQuality, { platform: appPlatform() }));
   }, [ctx.sources]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  // A cast play / autoplay-next replaces this screen in place: params.url changes but
+  // `current` state does not, so without this the previous title kept playing. When
+  // ctx.sources is empty the fallback above is the only source — it must be used.
   const title = ctx.poster?.title ?? params.title ?? '';
   const key = type ? progressKey(type, id, ctx.episode?.episodeId) : null;
 
@@ -310,6 +318,7 @@ export default function PlayerScreen() {
     source: current,
     title,
     player,
+    externalSubtitleUrl: params.subtitleUrl ?? null,
   });
   const [onlineSubs, setOnlineSubs] = useState<OnlineSubtitle[] | 'loading' | 'none'>([]);
   const searchOnlineSubs = async () => {
@@ -449,6 +458,24 @@ export default function PlayerScreen() {
   // ---------- end of video / next episode ----------
   const [ended, setEnded] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const identity = `${type ?? ''}:${id}:${sIdx ?? ''}:${eIdx ?? ''}:${params.url ?? ''}`;
+  const seenIdentity = useRef(identity);
+  useEffect(() => {
+    if (seenIdentity.current === identity) return;
+    seenIdentity.current = identity;
+    // Replaced in place (cast play / next episode): never keep the previous film
+    // playing under the new title, even when the new request has no URL yet.
+    setCurrent(fallbackSource);
+    setEnded(false);
+    setCountdown(null);
+    pendingSeek.current = null;
+    pendingPlay.current = true;
+    resumeCheckedFor.current = null;
+    loadedUrl.current = null;
+    if (!fallbackSource) { try { player.pause(); } catch { /* released */ } }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity]);
+
   const goNext = useCallback(() => {
     if (!ctx.next) return;
     const src = pickSource(ctx.next.sources, getSettings().defaultQuality, { platform: appPlatform() });
@@ -878,11 +905,23 @@ export default function PlayerScreen() {
     return () => clearTimeout(t);
   }, [skipIntroEligible, key]);
 
-  const resolving = !current && type === 'serie' && sIdx !== undefined && !ctx.episode;
-  if (!current && !sources.length && !resolving) return <NotFound title="لینک پخش نامعتبر است" body="دوباره از صفحه‌ی فیلم امتحان کنید." />;
+  // Dead first source (cast-carried or catalogue): fall through to the next source
+  // automatically instead of sitting on the error screen.
+  const triedUrls = useRef(new Set<string>());
+  useEffect(() => { triedUrls.current = new Set(); }, [identity]);
+  useEffect(() => {
+    if (effectiveStatus !== 'error' || !current) return;
+    triedUrls.current.add(current.url);
+    const next = sources.find((src) => !triedUrls.current.has(src.url) && canPlayInApp(src, appPlatform()));
+    if (next) {
+      pendingSeek.current = player.currentTime || pendingSeek.current;
+      pendingPlay.current = true;
+      loadedUrl.current = null;
+      setCurrent(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveStatus, current?.url]);
 
-  /** The container is the likely reason a failure happened here (MKV on iOS): say so on the error screen. */
-  const containerRisk = !!current && likelyUnsupportedOn(current, appPlatform());
   // ---------- phone remote (TV side): expose controls + state ----------
   const castRef = useRef({ toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx });
   castRef.current = { toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx };
@@ -898,6 +937,7 @@ export default function PlayerScreen() {
         else if (action === 'volume') c.player.volume = Math.max(0, Math.min(1, Number(arg) || 0));
         else if (action === 'mute') c.player.muted = !c.player.muted;
         else if (action === 'next') c.goNext();
+        else if (action === 'subtitle') { if (c.subs.cues.length || c.subs.activeTrack) c.subs.setSidecarOff(); else c.subs.turnOn(); }
         else if (action === 'touch-left') c.seekBy(-10);
         else if (action === 'touch-right') c.seekBy(10);
         else if (action === 'touch-up') c.player.volume = Math.min(1, c.player.volume + 0.1);
@@ -918,6 +958,11 @@ export default function PlayerScreen() {
     });
     return () => registerCastPlayer(null);
   });
+  const resolving = !current && type === 'serie' && sIdx !== undefined && !ctx.episode;
+  if (!current && !sources.length && !resolving) return <NotFound title="لینک پخش نامعتبر است" body="دوباره از صفحه‌ی فیلم امتحان کنید." />;
+
+  /** The container is the likely reason a failure happened here (MKV on iOS): say so on the error screen. */
+  const containerRisk = !!current && likelyUnsupportedOn(current, appPlatform());
   const big = isTV || isWide;
   const narrow = width < 560;
   const side = Math.max(insets.left, insets.right, 16);

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSearch } from '@/api/hooks';
 import { IR_BRANDS, IR_LABELS, irAvailable, sendIr, type IrAction } from '@/cast/ir';
-import { castCmd, castSend, connectToTv, disconnectFromTv, discoverTvs, lastTv, useCast } from '@/cast/store';
+import { castCmd, castPlay, castQueuePlay, castSend, castSources, connectToTv, disconnectFromTv, discoverTvs, lastTv, useCast, type PlayRequest } from '@/cast/store';
 import { Button } from '@/components/Button';
 import { Focusable } from '@/components/Focusable';
 import { Icon } from '@/components/Icon';
@@ -31,6 +31,12 @@ export default function RemoteScreen() {
   const [brand, setBrand] = useState('samsung');
   const search = useSearch(query);
   const results = (search.data ?? []).slice(0, 12);
+  // Search results already carry movie sources; series have none (the TV resolves
+  // the episode from seasons). Queue/suggest carry them too so queuePlay can start.
+  const reqFor = (r: (typeof results)[number]): PlayRequest => ({
+    type: r.type, id: r.id, title: r.title,
+    ...(r.sources?.length ? { sources: castSources(r.sources) } : {}),
+  });
 
   useEffect(() => {
     void irAvailable().then(setIr);
@@ -112,6 +118,9 @@ export default function RemoteScreen() {
                       <Button label={`${faNum(10)} ثانیه عقب`} icon="rewind" variant="surface" onPress={() => castCmd('seekBy', -10)} />
                       <Button label={`${faNum(10)} ثانیه جلو`} icon="forward" variant="surface" onPress={() => castCmd('seekBy', 10)} />
                       <Button label="قسمت بعد" icon="next" variant="surface" onPress={() => castCmd('next')} />
+                      <Button label={`${faNum(60)} ثانیه عقب`} icon="rewind" variant="surface" onPress={() => castCmd('seekBy', -60)} />
+                      <Button label={`${faNum(60)} ثانیه جلو`} icon="forward" variant="surface" onPress={() => castCmd('seekBy', 60)} />
+                      <Button label="زیرنویس روشن/خاموش" icon="subtitles" variant="surface" onPress={() => castCmd('subtitle')} />
                       <Button label="صدا −" icon="volume" variant="surface" onPress={() => castCmd('volume', Math.max(0, (st.volume ?? 1) - 0.1))} />
                       <Button label="صدا +" icon="volume" variant="surface" onPress={() => castCmd('volume', Math.min(1, (st.volume ?? 1) + 0.1))} />
                       <Button label="بی‌صدا" icon="mute" variant="surface" onPress={() => castCmd('mute')} />
@@ -138,11 +147,11 @@ export default function RemoteScreen() {
                     <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
                       {cast.isOwner ? (
                         <>
-                          <Button label="پخش روی تلویزیون" icon="play" onPress={() => castSend({ t: 'play', req: { type: r.type, id: r.id, title: r.title } })} />
-                          <Button label="صف پخش" icon="plus" variant="surface" onPress={() => castSend({ t: 'queueAdd', req: { type: r.type, id: r.id, title: r.title } })} />
+                          <Button label="پخش روی تلویزیون" icon="play" onPress={() => castPlay(reqFor(r))} />
+                          <Button label="صف پخش" icon="plus" variant="surface" onPress={() => castSend({ t: 'queueAdd', req: reqFor(r) })} />
                         </>
                       ) : null}
-                      <Button label="پیشنهاد به جمع" icon="star" variant="surface" onPress={() => castSend({ t: 'suggest', req: { type: r.type, id: r.id, title: r.title } })} />
+                      <Button label="پیشنهاد به جمع" icon="star" variant="surface" onPress={() => castSend({ t: 'suggest', req: reqFor(r) })} />
                     </View>
                   </View>
                 ))}
@@ -154,14 +163,14 @@ export default function RemoteScreen() {
                   <View key={q.qid} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
                     <Text size={15} style={{ flex: 1 }}>{q.title} · {q.by}</Text>
                     <Button label={`رأی ${faNum(q.votes)}`} icon="star" variant="surface" onPress={() => castSend({ t: 'vote', qid: q.qid })} />
-                    <Button label="پخش" icon="play" variant="surface" onPress={() => castSend({ t: 'queuePlay', qid: q.qid })} />
+                    <Button label="پخش" icon="play" variant="surface" onPress={() => castQueuePlay(q.qid, q.title)} />
                   </View>
                 ))}
                 {cast.suggestions.map((q) => (
                   <View key={q.qid} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
                     <Text size={15} style={{ flex: 1 }}>پیشنهاد {q.by}: {q.title}</Text>
                     <Button label={`رأی ${faNum(q.votes)}`} icon="star" variant="surface" onPress={() => castSend({ t: 'vote', qid: q.qid })} />
-                    <Button label="پخش" icon="play" variant="surface" onPress={() => castSend({ t: 'queuePlay', qid: q.qid })} />
+                    <Button label="پخش" icon="play" variant="surface" onPress={() => castQueuePlay(q.qid, q.title)} />
                   </View>
                 ))}
                 {!cast.queue.length && !cast.suggestions.length ? <Text size={14} color="muted">صف خالی است</Text> : null}

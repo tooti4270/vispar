@@ -83,8 +83,10 @@ export function useSubtitles(options: {
   /** The resolved title, kept for diagnostics. */
   title: string;
   player: VideoPlayer;
+  /** Explicit sidecar URL (e.g. phone-served subtitle for a cast download): loaded first, no probing. */
+  externalSubtitleUrl?: string | null;
 }): SubtitleState {
-  const { key, source, player } = options;
+  const { key, source, player, externalSubtitleUrl } = options;
   const enabled = useSetting('subtitlesEnabled');
   const preferredLanguage = useSetting('subtitleLanguage');
   const autoProbe = useSetting('subtitleAutoProbe');
@@ -361,7 +363,7 @@ export function useSubtitles(options: {
   );
 
   const loadFromUrl = useCallback(
-    async (url: string) => {
+    async (url: string, persist = true) => {
       const mine = ++request.current;
       setStatus('loading');
       const result = await loadSubtitle(url);
@@ -371,7 +373,7 @@ export function useSubtitles(options: {
         return false;
       }
       showCues(result.cues, result.url);
-      if (key) setSubtitleChoice(key, { url: result.url, off: false });
+      if (key && persist) setSubtitleChoice(key, { url: result.url, off: false });
       return true;
     },
     [key, showCues],
@@ -391,6 +393,13 @@ export function useSubtitles(options: {
    * would double it), when an embedded track covers the case, and until the tracks are known.
    */
   const probe = useCallback(() => {
+    if (externalSubtitleUrl && enabled && !saved.off) {
+      if (probedFor.current !== externalSubtitleUrl) {
+        probedFor.current = externalSubtitleUrl;
+        void loadFromUrl(externalSubtitleUrl, false); // LAN token URL: never persist it
+      }
+      return;
+    }
     const action = planSidecar({
       source,
       enabled,
@@ -416,12 +425,12 @@ export function useSubtitles(options: {
     } else if (action === 'none' && tracks.length && !mkvOwns) {
       setStatus('ready');
     }
-  }, [source, enabled, autoProbe, tracks.length, tracksKnown, saved, loadFromUrl, showCues, mkv.status, isMkv, mkvOwns]);
+  }, [source, enabled, autoProbe, tracks.length, tracksKnown, saved, loadFromUrl, showCues, mkv.status, isMkv, mkvOwns, externalSubtitleUrl]);
 
   // Keyed on the inputs, not on `probe`: depending on the callback would re-run whenever it is
   // recreated, which is not a reason for another network request.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => probe(), [source?.url, enabled, autoProbe, saved.url, saved.off, tracks.length, tracksKnown, mkv.status]);
+  useEffect(() => probe(), [source?.url, enabled, autoProbe, saved.url, saved.off, tracks.length, tracksKnown, mkv.status, externalSubtitleUrl]);
 
   const setSidecarOff = useCallback(() => {
     stopMkvTrack();

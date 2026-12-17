@@ -30,6 +30,9 @@ import { setHomeSection, setSetting, settingsStore, type AccentName, type HomeSe
 import { useTheme } from '@/theme/ThemeProvider';
 import { accents, type ThemePreference } from '@/theme/tokens';
 import { useUpdates } from '@/update/UpdateProvider';
+import { gridSyncUi } from '@/cast/sync';
+import { makeScrollHandler, useUiSync } from '@/cast/useUiSync';
+import { useMemo } from 'react';
 
 const BACKUP_ERRORS = {
   empty: 'کلیپ‌بورد خالی است. ابتدا پشتیبان را کپی کنید.',
@@ -190,6 +193,9 @@ function LinkRow({ icon, title, subtitle, url }: { icon: IconName; title: string
 
 export default function Settings() {
   const { colors, preference, setPreference } = useTheme();
+  // Mirror at least the screen identity + scroll so the TV never freezes on the
+  // previous screen while the phone is in settings.
+  useUiSync(useMemo(() => gridSyncUi('تنظیمات', []), []));
   usePageMeta({ title: 'تنظیمات', path: null });
   const { gutter, isTV, isWide, width } = useLayout();
   const insets = useSafeAreaInsets();
@@ -637,6 +643,8 @@ export default function Settings() {
 
   return (
     <ScrollView
+      onScroll={makeScrollHandler(undefined, 'grid:تنظیمات')}
+      scrollEventThrottle={16}
       style={{ flex: 1, backgroundColor: colors.bg }}
       contentContainerStyle={{ paddingTop: phone ? insets.top + 14 : 14, paddingHorizontal: gutter, paddingBottom: 48, gap: 24, width: '100%', maxWidth: cols === 3 ? undefined : cols === 2 ? 1200 : 760, alignSelf: isWide || isTV ? 'center' : undefined }}
     >

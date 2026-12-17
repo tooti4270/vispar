@@ -1,8 +1,10 @@
 import { Link, type Href } from 'expo-router';
 import { memo } from 'react';
-import { FlatList, View } from 'react-native';
+import { FlatList, I18nManager, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 
 import type { Poster } from '@/api/types';
+import { horizontalScrollFraction } from '@/cast/sync';
+import { reportUiRailScroll } from '@/cast/useUiSync';
 import { useDragScroll } from '@/hooks/useDragScroll';
 import { useLayout } from '@/hooks/useLayout';
 import { useFocusClaim } from '@/lib/focusClaim';
@@ -54,13 +56,27 @@ type RailProps = {
   onEndReached?: () => void;
   firstFocused?: boolean;
   showType?: boolean;
+  /** Index of this rail in the home sync descriptor; scrolling then mirrors to the TV.
+   *  A primitive (not a callback) so Rail's memoisation survives home re-renders. */
+  syncRailIndex?: number;
 };
+
+const railScrollProps = (syncRailIndex?: number) =>
+  syncRailIndex === undefined
+    ? {}
+    : {
+        scrollEventThrottle: 16,
+        onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+          reportUiRailScroll(syncRailIndex, horizontalScrollFraction(contentOffset.x, contentSize.width, layoutMeasurement.width, I18nManager.isRTL));
+        },
+      };
 
 /**
  * Horizontal row of posters. Memoised: the home page re-renders whenever the library changes (a
  * progress save every few seconds during playback), and rails whose items didn't change skip it.
  */
-export const Rail = memo(function Rail({ title, subtitle, items, loading, error, onRetry, seeAll, onEndReached, firstFocused, showType }: RailProps) {
+export const Rail = memo(function Rail({ title, subtitle, items, loading, error, onRetry, seeAll, onEndReached, firstFocused, showType, syncRailIndex }: RailProps) {
   const { gutter, posterWidth, isTV } = useLayout();
   const gap = isTV ? 22 : 12;
   const focus = useFocusClaim(!!firstFocused);
@@ -88,6 +104,7 @@ export const Rail = memo(function Rail({ title, subtitle, items, loading, error,
           renderItem={({ item, index }) => <PosterCard poster={item} width={posterWidth} showType={showType} hasTVPreferredFocus={focus.prefer(index)} onFocus={focus.claim} />}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.6}
+          {...railScrollProps(syncRailIndex)}
           initialNumToRender={7}
           windowSize={5}
         />
@@ -97,7 +114,7 @@ export const Rail = memo(function Rail({ title, subtitle, items, loading, error,
 });
 
 /** "Continue watching" row of landscape cards with progress. */
-export function ContinueRail({ title, items, seeAll }: { title: string; items: Progress[]; seeAll?: Href }) {
+export function ContinueRail({ title, items, seeAll, syncRailIndex }: { title: string; items: Progress[]; seeAll?: Href; syncRailIndex?: number }) {
   const { gutter, cardWidth, isTV } = useLayout();
   const drag = useDragScroll();
   if (!items.length) return null;
@@ -111,6 +128,7 @@ export function ContinueRail({ title, items, seeAll }: { title: string; items: P
         keyExtractor={(p) => p.key}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: gutter, gap: isTV ? 22 : 12, paddingVertical: isTV ? 12 : 4 }}
+        {...railScrollProps(syncRailIndex)}
         renderItem={({ item }) => <ContinueCard item={item} width={cardWidth} removable={!isTV} />}
       />
     </View>

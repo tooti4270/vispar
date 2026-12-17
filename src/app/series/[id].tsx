@@ -30,9 +30,9 @@ import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
 import { getSettings, type QualityPref } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
-import { castSend, useIsCastOwner } from '@/cast/store';
+import { castPlay, castSources, useIsCastOwner } from '@/cast/store';
 import { detailSyncUi } from '@/cast/sync';
-import { useUiSync } from '@/cast/useUiSync';
+import { makeScrollHandler, useUiSync } from '@/cast/useUiSync';
 
 export default function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -99,9 +99,13 @@ export default function SeriesScreen() {
         qualities: (list[seasonIdx]?.episodes[0]?.sources ?? []).map((s) => shortQuality(s.quality) || s.quality),
         episodes: list.map((season, i) => ({ season: i, titles: season.episodes.map((ep) => ep.title) })),
         selectedSeason: seasonIdx,
+        selectedEpisode: last?.episode && last.episode.seasonIndex === seasonIdx ? last.episode.episodeIndex : 0,
       });
-    }, [q.data, seasons.data, seasonIdx]),
+    }, [q.data, seasons.data, seasonIdx, last]),
   );
+
+  // Mirror scrolling to the TV, composed with the status-bar scrim handler.
+  const onScroll = useMemo(() => makeScrollHandler(scrim.onScroll, `detail:serie:${seriesId}`), [scrim.onScroll, seriesId]);
 
   // Open on the season the user was last watching.
   useEffect(() => setSeasonIdx(last?.episode?.seasonIndex ?? 0), [seriesId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -181,7 +185,7 @@ export default function SeriesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
     <DetailTopNav />
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: selectMode ? 190 : 48 }} onScroll={scrim.onScroll} scrollEventThrottle={32}>
+    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: selectMode ? 190 : 48 }} onScroll={onScroll} scrollEventThrottle={16}>
       <DetailHeader
         poster={show}
         extraMeta={extraMeta}
@@ -208,12 +212,18 @@ export default function SeriesScreen() {
               icon="tv"
               variant="surface"
               size="lg"
-              onPress={() =>
-                castSend({
-                  t: 'play',
-                  req: { type: 'serie', id: show.id, title: show.title, s: target?.s ?? seasonIdx, e: target?.e ?? 0 },
-                })
-              }
+              onPress={() => {
+                const sIdx = target?.s ?? seasonIdx;
+                const eIdx = target?.e ?? 0;
+                const ep = list[sIdx]?.episodes[eIdx];
+                const picked = ep ? pickSource(ep.sources, getSettings().defaultQuality, { platform: appPlatform() }) : null;
+                castPlay({
+                  type: 'serie', id: show.id, title: show.title, s: sIdx, e: eIdx,
+                  // Target episode's sources, picked quality first; empty when seasons
+                  // have not loaded, and then the TV resolves the episode itself.
+                  ...(ep?.sources.length ? { sources: castSources(ep.sources, picked?.url) } : {}),
+                });
+              }}
             />
             ) : null}
           </>

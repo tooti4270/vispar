@@ -2,6 +2,7 @@ import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Poster } from '@/api/types';
+import { makeScrollHandler } from '@/cast/useUiSync';
 import { useLayout } from '@/hooks/useLayout';
 import { useFocusClaim } from '@/lib/focusClaim';
 import { SIDE_RAIL_WIDTH } from '@/lib/tvLayout';
@@ -98,6 +99,11 @@ export function CatalogGrid({
       )}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.5}
+      // Mirror scrolling to a connected TV. Scope matches the grid descriptor's
+      // title (search and the movie/series catalogs all pass the same string to
+      // gridSyncUi), so the position restores per catalog, not across them.
+      onScroll={makeScrollHandler(undefined, `grid:${title}`)}
+      scrollEventThrottle={16}
       refreshControl={onRefresh && !isTV ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.accent} /> : undefined}
     />
   );

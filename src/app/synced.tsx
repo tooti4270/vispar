@@ -1,10 +1,10 @@
 import { router } from 'expo-router';
-import { memo } from 'react';
-import { ScrollView, View } from 'react-native';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
+import { I18nManager, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCast } from '@/cast/store';
-import { selectedIdOf, type SyncItem, type SyncUi } from '@/cast/sync';
+import { selectedIdOf, type SyncDownloadItem, type SyncItem, type SyncScroll, type SyncUi } from '@/cast/sync';
 import { Art } from '@/components/Art';
 import { Button } from '@/components/Button';
 import { Focusable } from '@/components/Focusable';
@@ -25,7 +25,54 @@ import { radius } from '@/theme/tokens';
  * read-mostly mirror. Pressing a card still opens the title on the TV itself.
  * This screen never sends a descriptor (useUiSync is owner-phone only), so navigating
  * here cannot loop back to the phone.
+ *
+ * Scrolling follows the phone proportionally: the owner sends {t:'scroll'} fractions,
+ * the store keeps the latest as snapshot.syncScroll {y, rails, seq}, and this screen
+ * scrolls its outer view (and home rails) to the same fraction. Targets live in refs,
+ * not state, so a scroll message never re-renders the mirrored body.
  */
+
+type SyncScrollState = SyncScroll & { seq: number };
+
+type ScrollTarget = {
+  view: { scrollTo: (opts: { x?: number; y?: number; animated?: boolean }) => void } | null;
+  content: number;
+  viewport: number;
+  appliedSeq: number;
+  appliedContent: number;
+  appliedAt: number;
+};
+const newTarget = (): ScrollTarget => ({ view: null, content: 0, viewport: 0, appliedSeq: -1, appliedContent: 0, appliedAt: 0 });
+
+/**
+ * Scroll a target to `fraction` of its scrollable range for message `seq`.
+ * Each seq applies once; the only re-apply is a content-size change within a second
+ * of applying (descriptor switch: the first apply may have used the previous screen's
+ * content height), which must not fight a D-pad user scrolling later on their own.
+ * When sizes are not measured yet, appliedSeq stays put and the size callbacks retry.
+ */
+function applyScroll(target: ScrollTarget, fraction: number, seq: number, horizontal: boolean, fromSizeChange = false) {
+  if (!target.view || seq < target.appliedSeq) return;
+  const range = target.content - target.viewport;
+  if (range <= 0) {
+    if (target.content > 0 && target.viewport > 0 && seq > target.appliedSeq) {
+      target.appliedSeq = seq;
+      target.appliedContent = target.content;
+      target.appliedAt = Date.now();
+      target.view.scrollTo({ x: 0, y: 0, animated: false });
+    }
+    return;
+  }
+  if (seq === target.appliedSeq) {
+    const correcting = fromSizeChange && target.content !== target.appliedContent && Date.now() - target.appliedAt < 5000;
+    if (!correcting) return;
+  }
+  target.appliedSeq = seq;
+  target.appliedContent = target.content;
+  target.appliedAt = Date.now();
+  const offset = Math.round((horizontal && I18nManager.isRTL ? 1 - fraction : fraction) * range);
+  target.view.scrollTo(horizontal ? { x: offset, animated: false } : { y: offset, animated: false });
+}
 
 const SyncCard = memo(function SyncCard({ item, width, selected, preferred }: { item: SyncItem; width: number; selected?: boolean; preferred?: boolean }) {
   const { colors } = useTheme();
@@ -72,8 +119,22 @@ function Header({ title }: { title: string }) {
   );
 }
 
-function HomeSync({ ui }: { ui: Extract<SyncUi, { kind: 'home' }> }) {
+function HomeSync({
+  ui,
+  railTargets,
+  latestScroll,
+}: {
+  ui: Extract<SyncUi, { kind: 'home' }>;
+  railTargets: RefObject<ScrollTarget[]>;
+  latestScroll: RefObject<SyncScrollState | null>;
+}) {
   const { gutter, posterWidth } = useLayout();
+  const targetAt = (i: number) => (railTargets.current[i] ??= newTarget());
+  const applyRail = (i: number, fromSizeChange = false) => {
+    const scroll = latestScroll.current;
+    const fraction = scroll?.rails[i];
+    if (scroll && fraction !== undefined) applyScroll(targetAt(i), fraction, scroll.seq, true, fromSizeChange);
+  };
   return (
     <View style={{ gap: 28 }}>
       <View style={{ paddingHorizontal: gutter }}>
@@ -84,7 +145,22 @@ function HomeSync({ ui }: { ui: Extract<SyncUi, { kind: 'home' }> }) {
           <Text size={18} weight={800} style={{ paddingHorizontal: gutter }}>
             {rail.title}
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16, paddingHorizontal: gutter }}>
+          <ScrollView
+            ref={(v) => {
+              targetAt(ri).view = v;
+            }}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 16, paddingHorizontal: gutter }}
+            onLayout={(e) => {
+              targetAt(ri).viewport = e.nativeEvent.layout.width;
+              applyRail(ri, true);
+            }}
+            onContentSizeChange={(w) => {
+              targetAt(ri).content = w;
+              applyRail(ri, true);
+            }}
+          >
             {rail.items.map((item, i) => (
               <SyncCard key={selectedIdOf(item)} item={item} width={posterWidth} selected={ui.selectedId === selectedIdOf(item)} preferred={ri === 0 && i === 0} />
             ))}
@@ -194,7 +270,7 @@ function DetailSync({ ui }: { ui: Extract<SyncUi, { kind: 'detail' }> }) {
             {openSeason ? (
               <View style={{ gap: 8 }}>
                 {openSeason.titles.map((title, i) => (
-                  <View key={i} style={{ flexDirection: 'row', gap: 12, padding: 12, borderRadius: 12, backgroundColor: colors.surface }}>
+                  <View key={i} style={{ flexDirection: 'row', gap: 12, padding: 12, borderRadius: 12, backgroundColor: colors.surface, borderWidth: ui.selectedEpisode === i ? 2 : 0, borderColor: colors.accent }}>
                     <Text size={14} weight={800} color="accentText">
                       {faNum(i + 1)}
                     </Text>
@@ -212,16 +288,105 @@ function DetailSync({ ui }: { ui: Extract<SyncUi, { kind: 'detail' }> }) {
   );
 }
 
+const DOWNLOAD_STATUS_LABEL: Record<SyncDownloadItem['status'], string> = {
+  queued: 'در صف',
+  downloading: 'در حال دانلود',
+  paused: 'متوقف',
+  done: 'تمام شده',
+  error: 'ناموفق',
+};
+
+function DownloadsSync({ ui }: { ui: Extract<SyncUi, { kind: 'downloads' }> }) {
+  const { colors } = useTheme();
+  const { gutter } = useLayout();
+  return (
+    <View style={{ gap: 20, paddingHorizontal: gutter }}>
+      <Header title="دانلودها" />
+      {ui.items.length ? (
+        <View style={{ gap: 10 }}>
+          {ui.items.map((item) => (
+            <View key={item.id} style={{ gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.surface }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text size={15} weight={700} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <Text size={12} color="muted" numberOfLines={1}>
+                    {[
+                      DOWNLOAD_STATUS_LABEL[item.status],
+                      item.quality ? faNum(item.quality) : null,
+                      item.progress !== null && item.status !== 'done' ? `${faNum(Math.round(item.progress * 100))}٪` : null,
+                      item.hasSubtitle ? 'زیرنویس فارسی کنار فایل' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+                {item.playable ? (
+                  <View style={{ backgroundColor: colors.accentSoft, borderRadius: 999, paddingHorizontal: 10 }}>
+                    <Text size={12} weight={700} color="accentText" line={1.8}>
+                      قابل پخش روی تلویزیون
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {item.progress !== null && item.status !== 'done' ? (
+                <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.surface2, overflow: 'hidden', direction: 'ltr' }}>
+                  <View style={{ width: `${Math.round(item.progress * 100)}%`, height: '100%', backgroundColor: colors.accent }} />
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : (
+        <EmptyState title="دانلودی روی گوشی نیست" body="دانلودهای گوشی اینجا هم دیده می‌شوند." />
+      )}
+    </View>
+  );
+}
+
 /** Memoized on the descriptor reference: the cast snapshot changes every second with
- *  player state, but an unchanged syncUi must not re-render rails on a weak TV. */
-const SyncedBody = memo(function SyncedBody({ ui }: { ui: SyncUi }) {
-  return ui.kind === 'home' ? <HomeSync ui={ui} /> : ui.kind === 'grid' ? <GridSync ui={ui} /> : <DetailSync ui={ui} />;
+ *  player state, but an unchanged syncUi must not re-render rails on a weak TV.
+ *  The scroll refs are stable, so scroll messages do not break the memo either. */
+const SyncedBody = memo(function SyncedBody({
+  ui,
+  railTargets,
+  latestScroll,
+}: {
+  ui: SyncUi;
+  railTargets: RefObject<ScrollTarget[]>;
+  latestScroll: RefObject<SyncScrollState | null>;
+}) {
+  return ui.kind === 'home' ? (
+    <HomeSync ui={ui} railTargets={railTargets} latestScroll={latestScroll} />
+  ) : ui.kind === 'grid' ? (
+    <GridSync ui={ui} />
+  ) : ui.kind === 'downloads' ? (
+    <DownloadsSync ui={ui} />
+  ) : (
+    <DetailSync ui={ui} />
+  );
 });
 
 export default function Synced() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { syncUi } = useCast();
+  const cast = useCast();
+  const syncUi = cast.syncUi;
+  const syncScroll = cast.syncScroll;
+  const [outer] = useState(newTarget);
+  const railTargets = useRef<ScrollTarget[]>([]);
+  const latestScroll = useRef<SyncScrollState | null>(null);
+
+  useEffect(() => {
+    latestScroll.current = syncScroll;
+    if (!syncScroll) return;
+    applyScroll(outer, syncScroll.y, syncScroll.seq, false);
+    railTargets.current.forEach((target, i) => {
+      const fraction = syncScroll.rails[i];
+      if (fraction !== undefined) applyScroll(target, fraction, syncScroll.seq, true);
+    });
+  }, [syncScroll, outer]);
 
   if (!syncUi) {
     return (
@@ -233,8 +398,24 @@ export default function Synced() {
     );
   }
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: insets.top + 20, paddingBottom: 48 }}>
-      <SyncedBody ui={syncUi} />
+    <ScrollView
+      ref={(v) => {
+        outer.view = v;
+      }}
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{ paddingTop: insets.top + 20, paddingBottom: 48 }}
+      onLayout={(e) => {
+        outer.viewport = e.nativeEvent.layout.height;
+        const scroll = latestScroll.current;
+        if (scroll) applyScroll(outer, scroll.y, scroll.seq, false, true);
+      }}
+      onContentSizeChange={(_w, h) => {
+        outer.content = h;
+        const scroll = latestScroll.current;
+        if (scroll) applyScroll(outer, scroll.y, scroll.seq, false, true);
+      }}
+    >
+      <SyncedBody ui={syncUi} railTargets={railTargets} latestScroll={latestScroll} />
     </ScrollView>
   );
 }

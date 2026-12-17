@@ -22,8 +22,8 @@ import { clearFavorites, clearHistory, continueWatching, history, isFinished, re
 import { confirm } from '@/lib/confirm';
 import { faClock, faNum } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
-import { gridSyncUi } from '@/cast/sync';
-import { useUiSync } from '@/cast/useUiSync';
+import { downloadsSyncUi, gridSyncUi } from '@/cast/sync';
+import { makeScrollHandler, resetUiScroll, useUiSync } from '@/cast/useUiSync';
 
 type Tab = 'list' | 'continue' | 'history' | 'downloads';
 
@@ -80,7 +80,7 @@ export default function Library() {
   const phone = !isTV && !isWide;
   const focus = useFocusClaim(isTV);
 
-  // Mirror the open library tab; downloads are device-local, so that tab mirrors empty.
+  // Mirror the open library tab, downloads included (status/progress only, no paths).
   useUiSync(
     useMemo(
       () =>
@@ -90,10 +90,19 @@ export default function Library() {
             ? gridSyncUi('کتابخانه · ادامه‌ی تماشا', cont.map((p) => p.poster))
             : tab === 'history'
               ? gridSyncUi('کتابخانه · تاریخچه', hist.map((p) => p.poster))
-              : gridSyncUi('دانلودها', []),
-      [tab, favorites, cont, hist],
+              : downloadsSyncUi(downloads),
+      [tab, favorites, cont, hist, downloads],
     ),
   );
+  // Scroll scope per tab, matching uiSyncScope() of the descriptors above. Switching
+  // tabs remounts the list at the top, so the recorded position resets with it.
+  const tabScope = (t: Tab) =>
+    t === 'list' ? 'grid:کتابخانه · لیست من' : t === 'continue' ? 'grid:کتابخانه · ادامه‌ی تماشا' : t === 'history' ? 'grid:کتابخانه · تاریخچه' : 'downloads';
+  const onScroll = useMemo(() => makeScrollHandler(undefined, tabScope(tab)), [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const switchTab = (t: Tab) => {
+    if (t !== tab) resetUiScroll(tabScope(t));
+    setTab(t);
+  };
 
   const usable = Math.min(contentWidth - (isTV ? SIDE_RAIL_WIDTH : 0), isWide ? maxContent : width) - gutter * 2;
   const gap = isTV ? 22 : isWide ? 18 : 10;
@@ -112,10 +121,10 @@ export default function Library() {
         کتابخانه
       </Text>
       <View accessibilityRole="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <Chip label={`لیست من · ${faNum(favorites.length)}`} selected={tab === 'list'} onPress={() => setTab('list')} />
-        <Chip label={`ادامه‌ی تماشا · ${faNum(cont.length)}`} selected={tab === 'continue'} onPress={() => setTab('continue')} />
-        <Chip label="تاریخچه" selected={tab === 'history'} onPress={() => setTab('history')} />
-        {showDownloads ? <Chip label={`دانلودها · ${faNum(downloads.length)}`} selected={tab === 'downloads'} onPress={() => setTab('downloads')} /> : null}
+        <Chip label={`لیست من · ${faNum(favorites.length)}`} selected={tab === 'list'} onPress={() => switchTab('list')} />
+        <Chip label={`ادامه‌ی تماشا · ${faNum(cont.length)}`} selected={tab === 'continue'} onPress={() => switchTab('continue')} />
+        <Chip label="تاریخچه" selected={tab === 'history'} onPress={() => switchTab('history')} />
+        {showDownloads ? <Chip label={`دانلودها · ${faNum(downloads.length)}`} selected={tab === 'downloads'} onPress={() => switchTab('downloads')} /> : null}
         <View style={{ flex: 1 }} />
         {tab === 'list' && favorites.length ? (
           <Button label="پاک کردن لیست" icon="trash" variant="ghost" onPress={async () => (await confirm('پاک کردن لیست من', 'همه‌ی موارد لیست حذف می‌شوند.', 'پاک کن')) && clearFavorites()} />
@@ -142,6 +151,8 @@ export default function Library() {
       <FlatList
         key="downloads"
         style={{ flex: 1, backgroundColor: colors.bg }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         data={[]}
         renderItem={() => null}
         contentContainerStyle={{ ...container, maxWidth: isWide ? 900 : undefined }}
@@ -159,6 +170,8 @@ export default function Library() {
       <FlatList
         key={`list-${posterCols}`}
         style={{ flex: 1, backgroundColor: colors.bg }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         data={favorites}
         numColumns={posterCols}
         columnWrapperStyle={{ gap }}
@@ -175,6 +188,8 @@ export default function Library() {
       <FlatList
         key={`cont-${cardCols}`}
         style={{ flex: 1, backgroundColor: colors.bg }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         data={cont}
         numColumns={cardCols}
         columnWrapperStyle={cardCols > 1 ? { gap } : undefined}
@@ -191,6 +206,8 @@ export default function Library() {
     <FlatList
       key={`hist-${histCols}`}
       style={{ flex: 1, backgroundColor: colors.bg }}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       data={hist}
       numColumns={histCols}
       columnWrapperStyle={histCols > 1 ? { gap } : undefined}
