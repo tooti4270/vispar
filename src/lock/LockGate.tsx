@@ -8,7 +8,7 @@ import { Text } from '@/components/Text';
 import { faNum } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
-import { isPinSet, lockStore, verifyPin } from './store';
+import { isPinSet, lockStore, setAppLocked, verifyPin } from './store';
 
 /** Numeric pad shared by the lock screen and the settings PIN form. */
 export function PinPad({ value, onChange, max = 8 }: { value: string; onChange: (v: string) => void; max?: number }) {
@@ -75,11 +75,11 @@ export function LockGate() {
   useEffect(() => {
     void lockStore.ready.then(() => {
       setReady(true);
-      if (isPinSet()) setLocked(true);
+      if (isPinSet()) setLocked(true); setAppLocked(true);
     });
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background' && isPinSet()) {
-        setLocked(true);
+        setLocked(true); setAppLocked(true);
         setEntry('');
       }
     });
@@ -94,7 +94,7 @@ export function LockGate() {
       const ok = await verifyPin(entry);
       checking.current = false;
       if (ok) {
-        setLocked(false);
+        setLocked(false); setAppLocked(false);
         setEntry('');
         setWrong(false);
       } else {

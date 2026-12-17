@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
 import { toast } from '@/components/Toast';
+import { isAppLocked } from '@/lock/store';
 import { createPersistedStore } from '@/lib/persist';
 
 import { CAST_PORT, castNative } from './native';
@@ -81,8 +82,9 @@ function broadcastState() {
   if (!n || snap.role !== 'tv') return;
   const state = playerHandler?.getState() ?? null;
   set({ state });
-  const msg = encode({ t: 'state', state, queue: snap.queue, suggestions: snap.suggestions, ownerToken: snap.peers.find((p) => p.owner)?.token ?? null });
-  for (const peer of snap.peers) void n.sendTo(peer.id, msg);
+  for (const peer of snap.peers) {
+    void n.sendTo(peer.id, encode({ t: 'state', state, queue: snap.queue, suggestions: snap.suggestions, youAreOwner: peer.owner }));
+  }
 }
 let stateTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -99,8 +101,7 @@ export function castPlayNextFromQueue(): boolean {
 function openOnTv(req: PlayRequest) {
   const params = {
     type: req.type, id: String(req.id), title: req.title,
-    ...(req.s !== undefined ? { s: String(req.s) } : {}),
-    ...(req.e !== undefined ? { e: String(req.e) } : {}),
+    ...(req.type === 'serie' ? { s: String(req.s ?? 0), e: String(req.e ?? 0) } : {}),
     ...(req.position && req.position > 3 ? { pos: String(Math.floor(req.position)) } : {}),
   };
   // Replace instead of stacking player screens when one is already open.
@@ -154,7 +155,7 @@ function onTvMessage(peerId: string, data: string) {
     if (String(m.code ?? '') !== snap.tvCode && !remembered) {
       const fails = (wrongCodeFails.get(peerId) ?? 0) + 1;
       wrongCodeFails.set(peerId, fails);
-      void n.sendTo(peerId, encode({ t: 'denied', reason: 'کد جفت‌سازی اشتباه است' }));
+      void n.sendTo(peerId, encode({ t: 'denied', kind: 'pairing', reason: 'کد جفت‌سازی اشتباه است' }));
       if (fails >= 5) void n.disconnect(peerId);
       return;
     }
@@ -169,9 +170,13 @@ function onTvMessage(peerId: string, data: string) {
     return;
   }
   if (!peer) return; // not paired: ignore everything else
+  if (isAppLocked() && m.t !== 'suggest' && m.t !== 'vote') {
+    void n.sendTo(peerId, encode({ t: 'denied', kind: 'locked', reason: 'تلویزیون قفل است؛ اول قفل برنامه را باز کنید' }));
+    return;
+  }
   const ownerOnly = ['cmd', 'play', 'queueAdd', 'queuePlay', 'search', 'touch', 'message'];
   if (ownerOnly.includes(m.t) && !peer.owner) {
-    void n.sendTo(peerId, encode({ t: 'denied', reason: 'فقط صاحب ریموت می‌تواند کنترل کند؛ می‌توانید پیشنهاد بدهید' }));
+    void n.sendTo(peerId, encode({ t: 'denied', kind: 'guest', reason: 'فقط صاحب ریموت می‌تواند کنترل کند؛ می‌توانید پیشنهاد بدهید' }));
     return;
   }
   const validReq = (r: unknown): r is PlayRequest => {
@@ -275,12 +280,14 @@ export async function connectToTv(host: string, name: string, code: string, phon
           state: (m.state as PlayerState) ?? null,
           queue: (m.queue as QueueItem[]) ?? snap.queue,
           suggestions: (m.suggestions as QueueItem[]) ?? snap.suggestions,
-          isOwner: !!m.ownerToken && m.ownerToken === persisted.get().deviceToken,
+          isOwner: !!m.youAreOwner,
         });
       } else if (m.t === 'denied') {
-        set({ error: String(m.reason ?? 'اتصال رد شد'), connectedTo: null, isOwner: false });
         toast(String(m.reason ?? 'اتصال رد شد'), 'alert');
-        if (phonePeerId) { void n.disconnect(phonePeerId); phonePeerId = null; }
+        if (m.kind === 'pairing') {
+          set({ error: String(m.reason ?? 'اتصال رد شد'), connectedTo: null, isOwner: false });
+          if (phonePeerId) { void n.disconnect(phonePeerId); phonePeerId = null; }
+        }
       }
     });
       n.addListener('onPeer', (e: { peerId: string; connected: boolean }) => {

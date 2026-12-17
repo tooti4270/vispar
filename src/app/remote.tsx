@@ -106,6 +106,7 @@ export default function RemoteScreen() {
                   <>
                     <Text size={14} color="muted">{faClock(st.position)} از {faClock(st.duration)} · مانده {faClock(Math.max(0, st.duration - st.position))}</Text>
                     {st.cue ? <Text size={16} weight={700}>{st.cue}</Text> : null}
+                    {cast.isOwner ? (
                     <View style={{ flexDirection: 'row-reverse', gap: 10, flexWrap: 'wrap' }}>
                       <Button label={st.playing ? 'توقف' : 'پخش'} icon={st.playing ? 'pause' : 'play'} onPress={() => castCmd('toggle')} />
                       <Button label={`${faNum(10)} ثانیه عقب`} icon="rewind" variant="surface" onPress={() => castCmd('seekBy', -10)} />
@@ -123,6 +124,7 @@ export default function RemoteScreen() {
                         />
                       ) : null}
                     </View>
+                    ) : <Text size={14} color="muted">مهمان هستید: فقط پیشنهاد و رأی می‌توانید بدهید.</Text>}
                   </>
                 ) : null}
               </View>
@@ -134,8 +136,12 @@ export default function RemoteScreen() {
                   <View key={`${r.type}-${r.id}`} style={{ gap: 8 }}>
                     <Text size={15} weight={700}>{r.title} {r.year ? `(${faNum(r.year)})` : ''}</Text>
                     <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
-                      <Button label="پخش روی تلویزیون" icon="play" onPress={() => castSend({ t: 'play', req: { type: r.type, id: r.id, title: r.title } })} />
-                      <Button label="صف پخش" icon="plus" variant="surface" onPress={() => castSend({ t: 'queueAdd', req: { type: r.type, id: r.id, title: r.title } })} />
+                      {cast.isOwner ? (
+                        <>
+                          <Button label="پخش روی تلویزیون" icon="play" onPress={() => castSend({ t: 'play', req: { type: r.type, id: r.id, title: r.title } })} />
+                          <Button label="صف پخش" icon="plus" variant="surface" onPress={() => castSend({ t: 'queueAdd', req: { type: r.type, id: r.id, title: r.title } })} />
+                        </>
+                      ) : null}
                       <Button label="پیشنهاد به جمع" icon="star" variant="surface" onPress={() => castSend({ t: 'suggest', req: { type: r.type, id: r.id, title: r.title } })} />
                     </View>
                   </View>
@@ -161,6 +167,7 @@ export default function RemoteScreen() {
                 {!cast.queue.length && !cast.suggestions.length ? <Text size={14} color="muted">صف خالی است</Text> : null}
               </View>
 
+              {cast.isOwner ? (
               <View style={section}>
                 <Text size={16} weight={700}>تاچ‌پد و کیبورد تلویزیون</Text>
                 <View {...touchpad.panHandlers} style={{ height: 150, borderRadius: 16, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -171,6 +178,7 @@ export default function RemoteScreen() {
                 <TextInput value={message} onChangeText={setMessage} placeholder="پیام روی صفحه‌ی تلویزیون" placeholderTextColor={colors.muted} style={input} />
                 <Button label="نمایش پیام روی تلویزیون" icon="bell" variant="surface" onPress={() => message.trim() && castSend({ t: 'message', text: message.trim() })} />
               </View>
+              ) : null}
             </>
           ) : null}
         </>

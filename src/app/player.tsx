@@ -64,6 +64,8 @@ let sleepTimerAt: number | null = null;
 let sleepTimerEpisodeEnd = false;
 /** Brightness before the player first touched it, restored on unmount. */
 let originalBrightness: number | null = null;
+let brightnessTouched = false;
+let playerMounted = false;
 
 type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle' | 'subSearch' | 'sleep' | 'bookmarks' | 'dialogue';
 
@@ -144,19 +146,30 @@ export default function PlayerScreen() {
   // Keep the screen on while playing. On web the wake lock may not be active yet when we leave
   // (and some browsers refuse it), so both calls swallow their errors instead of surfacing them.
   useEffect(() => {
+    playerMounted = true;
     // Restore the pre-player brightness when leaving, whatever cinema/gestures did.
     return () => {
-      if (originalBrightness !== null && Platform.OS !== 'web') {
+      if (brightnessTouched && Platform.OS !== 'web') {
         const restore = originalBrightness;
         originalBrightness = null;
+        brightnessTouched = false;
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const Brightness = require('expo-brightness') as typeof import('expo-brightness');
-          Brightness.setBrightnessAsync(restore).catch(() => {});
+          // Android: drop the window override entirely (adaptive brightness back).
+          // iOS has no override concept: put back the captured value.
+          if (Platform.OS === 'android') Brightness.restoreSystemBrightnessAsync().catch(() => {});
+          else if (restore !== null) Brightness.setBrightnessAsync(restore).catch(() => {});
         } catch {
           // Native module absent.
         }
       }
+      playerMounted = false;
+      // Sleep timer belongs to this viewing session: if no player remounts
+      // (autoplay-next) within 3s, clear it instead of leaking to the next title.
+      setTimeout(() => {
+        if (!playerMounted) { sleepTimerAt = null; sleepTimerEpisodeEnd = false; }
+      }, 3000);
     };
   }, []);
   useEffect(() => {
@@ -221,6 +234,7 @@ export default function PlayerScreen() {
   // HTTPS page + http file: first see whether the host also serves the file over https.
   const [httpsOf, setHttpsOf] = useState<Record<string, string | false>>({});
   const pendingSeek = useRef<number | null>(null);
+  const pendingPlay = useRef(true);
   useEffect(() => {
     if (!current || loadedUrl.current === current.url) return;
     if (!canPlayInApp(current, appPlatform())) return; // explained by the panel below, never handed to the decoder
@@ -235,7 +249,7 @@ export default function PlayerScreen() {
           player.currentTime = pendingSeek.current;
           pendingSeek.current = null;
         }
-        player.play();
+        if (pendingPlay.current) player.play();
       })
       .catch(() => toast('بارگذاری ویدیو ممکن نشد', 'alert'));
   }, [current, player, title, ctx.subtitle, httpsOf]);
@@ -362,6 +376,7 @@ export default function PlayerScreen() {
   );
   const switchSource = (s: Source) => {
     pendingSeek.current = player.currentTime;
+    pendingPlay.current = player.playing;
     if (Platform.OS === 'web' && status === 'error') setReplacedFromError(s.url);
     setMenu(null);
     setCurrent(s);
@@ -515,9 +530,11 @@ export default function PlayerScreen() {
   const setSleepAtEpisodeEnd = (v: boolean) => { sleepTimerEpisodeEnd = v; setSleepAtEpisodeEndState(v); };
   useEffect(() => {
     if (!sleepAt) return;
+    if (Date.now() >= sleepAt) { setSleepAt(null); return; } // stale timer from an old session
     const t = setInterval(() => {
       if (Date.now() >= sleepAt) {
         setSleepAt(null);
+        setCountdown(null);
         player.pause();
         saveRef.current();
         toast('تایمر خواب: پخش متوقف شد', 'history');
@@ -538,6 +555,7 @@ export default function PlayerScreen() {
           const Brightness = require('expo-brightness') as typeof import('expo-brightness');
           brightness = await Brightness.getBrightnessAsync();
           if (originalBrightness === null) originalBrightness = brightness;
+          brightnessTouched = true;
           await Brightness.setBrightnessAsync(0.12);
         } catch {
           // Brightness unavailable; volume + subtitles still apply.
@@ -806,6 +824,7 @@ export default function PlayerScreen() {
           try {
             // eslint-disable-next-line @typescript-eslint/no-require-imports
             const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+            brightnessTouched = true;
             Brightness.setBrightnessAsync(v).catch(() => {});
           } catch {
             // See grant handler.
