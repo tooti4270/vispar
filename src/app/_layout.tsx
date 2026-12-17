@@ -11,6 +11,7 @@ import { BootScreen, OfflineBanner } from '@/components/BootScreen';
 import { CrashScreen } from '@/components/CrashScreen';
 import { toast, ToastHost } from '@/components/Toast';
 import { initDownloads } from '@/downloads/engine';
+import { startTvReceiver } from '@/cast/store';
 import { LockGate } from '@/lock/LockGate';
 import { ExternalSheetHost } from '@/external/ExternalSheet';
 import { useBackShortcuts } from '@/hooks/useBackShortcuts';
@@ -154,6 +155,8 @@ function Shell() {
   }, [net]);
 
   useEffect(() => onNotificationTap((url) => router.push(url as never)), []);
+  // TV app is the screen for the phone remote: start the LAN receiver on launch.
+  useEffect(() => { if (Platform.isTV) void startTvReceiver(); }, []);
   useBackShortcuts();
 
   useEffect(() => {

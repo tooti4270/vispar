@@ -18,6 +18,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NotFound } from '@/components/NotFound';
 import { Text } from '@/components/Text';
 import { toast } from '@/components/Toast';
+import { castPlayNextFromQueue, registerCastPlayer } from '@/cast/store';
 import { downloadsSupported, enqueueDownloads } from '@/downloads/engine';
 import { download, playInternal } from '@/external/actions';
 import { copyLink } from '@/external/launch';
@@ -481,6 +482,7 @@ export default function PlayerScreen() {
     save();
     setEnded(true);
     if (sleepAtEpisodeEnd) { setSleepAtEpisodeEnd(false); toast('تایمر خواب: قسمت تمام شد', 'history'); return; }
+    if (castPlayNextFromQueue()) return;
     if (ctx.next && autoplayNext) setCountdown(5);
   });
   useEffect(() => {
@@ -859,6 +861,41 @@ export default function PlayerScreen() {
 
   /** The container is the likely reason a failure happened here (MKV on iOS): say so on the error screen. */
   const containerRisk = !!current && likelyUnsupportedOn(current, appPlatform());
+  // ---------- phone remote (TV side): expose controls + state ----------
+  const castRef = useRef({ toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx });
+  castRef.current = { toggle, seekBy, seekTo, goNext, title, subs, player, type, id, sIdx, eIdx };
+  useEffect(() => {
+    registerCastPlayer({
+      cmd: (action, arg) => {
+        const c = castRef.current;
+        if (action === 'toggle') c.toggle();
+        else if (action === 'play') c.player.play();
+        else if (action === 'pause') c.player.pause();
+        else if (action === 'seekBy') c.seekBy(Number(arg) || 0);
+        else if (action === 'seekTo') c.seekTo(Number(arg) || 0);
+        else if (action === 'volume') c.player.volume = Math.max(0, Math.min(1, Number(arg) || 0));
+        else if (action === 'mute') c.player.muted = !c.player.muted;
+        else if (action === 'next') c.goNext();
+        else if (action === 'touch-left') c.seekBy(-10);
+        else if (action === 'touch-right') c.seekBy(10);
+        else if (action === 'touch-up') c.player.volume = Math.min(1, c.player.volume + 0.1);
+        else if (action === 'touch-down') c.player.volume = Math.max(0, c.player.volume - 0.1);
+        else if (action === 'touch-tap') c.toggle();
+      },
+      getState: () => {
+        const c = castRef.current;
+        const pos = c.player.currentTime || 0;
+        const cue = c.subs.cues.find((q) => pos >= q.start && pos < q.end);
+        return {
+          title: c.title, position: pos, duration: c.player.duration || 0,
+          playing: c.player.playing, volume: c.player.volume,
+          cue: cue?.lines.join(' '),
+          play: { type: c.type as 'movie' | 'serie', id: Number(c.id), title: c.title, s: c.sIdx, e: c.eIdx, position: pos },
+        };
+      },
+    });
+    return () => registerCastPlayer(null);
+  }, []);
   const big = isTV || isWide;
   const narrow = width < 560;
   const side = Math.max(insets.left, insets.right, 16);
