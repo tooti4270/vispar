@@ -84,7 +84,7 @@ class VisparNativeModule : Module() {
 
     AsyncFunction<String?>("localIp") { localIp() }
 
-    AsyncFunction<Int>("startServer") { port: Int ->
+    AsyncFunction<Int, Int>("startServer") { port: Int ->
       server?.close()
       val srv = ServerSocket(port)
       server = srv
@@ -107,7 +107,7 @@ class VisparNativeModule : Module() {
       sockets.clear(); peers.clear()
     }
 
-    AsyncFunction<String>("connect") { host: String, port: Int ->
+    AsyncFunction<String, String, Int>("connect") { host: String, port: Int ->
       val socket = Socket()
       socket.connect(java.net.InetSocketAddress(host, port), 5000)
       val id = "c${System.nanoTime()}"
