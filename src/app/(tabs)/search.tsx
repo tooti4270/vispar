@@ -13,6 +13,8 @@ import { faNum } from '@/lib/format';
 import { clearSearches, forgetSearch, recentStore, rememberSearch } from '@/search/store';
 import { Text } from '@/components/Text';
 import { useTheme } from '@/theme/ThemeProvider';
+import { gridSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 
 type Filter = 'all' | 'movie' | 'serie';
 
@@ -42,6 +44,10 @@ export default function Search() {
   const items = useMemo(() => (filter === 'all' ? all : all.filter((p) => p.type === filter)), [all, filter]);
   const counts = { all: all.length, movie: all.filter((p) => p.type === 'movie').length, serie: all.filter((p) => p.type === 'serie').length };
   const ready = query.trim().length >= 2;
+
+  // Live mirror: every keystroke updates the TV header; results follow as they arrive
+  // (the hook throttles, so typing does not flood the TV).
+  useUiSync(useMemo(() => gridSyncUi('جستجو', ready ? items : [], query.trim()), [ready, items, query]));
 
   const header = (
     <View style={{ gap: 14 }}>

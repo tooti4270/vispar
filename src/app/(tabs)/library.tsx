@@ -22,6 +22,8 @@ import { clearFavorites, clearHistory, continueWatching, history, isFinished, re
 import { confirm } from '@/lib/confirm';
 import { faClock, faNum } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
+import { gridSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 
 type Tab = 'list' | 'continue' | 'history' | 'downloads';
 
@@ -77,6 +79,21 @@ export default function Library() {
   const hist = useMemo(() => history(progress), [progress]);
   const phone = !isTV && !isWide;
   const focus = useFocusClaim(isTV);
+
+  // Mirror the open library tab; downloads are device-local, so that tab mirrors empty.
+  useUiSync(
+    useMemo(
+      () =>
+        tab === 'list'
+          ? gridSyncUi('کتابخانه · لیست من', favorites.map((f) => f.poster))
+          : tab === 'continue'
+            ? gridSyncUi('کتابخانه · ادامه‌ی تماشا', cont.map((p) => p.poster))
+            : tab === 'history'
+              ? gridSyncUi('کتابخانه · تاریخچه', hist.map((p) => p.poster))
+              : gridSyncUi('دانلودها', []),
+      [tab, favorites, cont, hist],
+    ),
+  );
 
   const usable = Math.min(contentWidth - (isTV ? SIDE_RAIL_WIDTH : 0), isWide ? maxContent : width) - gutter * 2;
   const gap = isTV ? 22 : isWide ? 18 : 10;
