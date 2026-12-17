@@ -11,7 +11,7 @@ import { BootScreen, OfflineBanner } from '@/components/BootScreen';
 import { CrashScreen } from '@/components/CrashScreen';
 import { toast, ToastHost } from '@/components/Toast';
 import { initDownloads } from '@/downloads/engine';
-import { startTvReceiver } from '@/cast/store';
+import { setCastPathname, startTvReceiver } from '@/cast/store';
 import { LockGate } from '@/lock/LockGate';
 import { ExternalSheetHost } from '@/external/ExternalSheet';
 import { useBackShortcuts } from '@/hooks/useBackShortcuts';
@@ -157,6 +157,8 @@ function Shell() {
   useEffect(() => onNotificationTap((url) => router.push(url as never)), []);
   // TV app is the screen for the phone remote: start the LAN receiver on launch.
   useEffect(() => { if (Platform.isTV) void startTvReceiver(); }, []);
+  // UI sync (TV side) navigates to /synced only when it is safe to; it needs the live route.
+  useEffect(() => { setCastPathname(pathname); }, [pathname]);
   useBackShortcuts();
 
   useEffect(() => {
@@ -221,6 +223,7 @@ function Shell() {
           >
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="movie/[id]" />
+            <Stack.Screen name="synced" />
             <Stack.Screen name="series/[id]" />
             {/*
               iOS: not a native modal. Everything the app shows on top of a screen lives in this root view

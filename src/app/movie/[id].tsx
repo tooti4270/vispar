@@ -1,4 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
 import { ScrollView, View } from 'react-native';
 
 import { posterPageMeta, usePageMeta } from '@/lib/pageMeta';
@@ -19,6 +20,9 @@ import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
 import { useSetting } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { castSend, useIsCastOwner } from '@/cast/store';
+import { detailSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 
 function Spec({ label, value }: { label: string; value: string }) {
   const { colors } = useTheme();
@@ -48,6 +52,14 @@ export default function MovieScreen() {
   const q = usePoster('movie', Number(id));
   const movie = q.data;
   usePageMeta(posterPageMeta(movie, 'movie'));
+  const castOwner = useIsCastOwner();
+  // Mirror this title to a connected TV (null while loading: TV keeps the previous screen).
+  useUiSync(
+    useMemo(
+      () => (movie ? detailSyncUi(movie, { qualities: movie.sources.map((s) => shortQuality(s.quality) || s.quality) }) : null),
+      [movie],
+    ),
+  );
 
   if (q.isLoading) return <DetailLoading />;
   if (!movie) return <NotFound />;
@@ -74,6 +86,17 @@ export default function MovieScreen() {
               onPress={() => src && play(src, ctx)}
               style={{ flexGrow: 1 }}
             />
+            {castOwner ? (
+              <Button
+                label="پخش روی تلویزیون"
+                icon="tv"
+                variant="surface"
+                size="lg"
+                onPress={() =>
+                  castSend({ t: 'play', req: { type: 'movie', id: movie.id, title: movie.title, ...(resumable ? { position: saved!.position } : {}) } })
+                }
+              />
+            ) : null}
             {src && !isStreamOnly(src) && !isTV && !compact ? <Button icon="download" variant="surface" size="lg" accessibilityLabel="دانلود" onPress={() => download(src, movie.title)} /> : null}
           </>
         }

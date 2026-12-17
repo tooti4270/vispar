@@ -1,12 +1,15 @@
 import { useLocalSearchParams } from 'expo-router';
 import { usePageMeta } from '@/lib/pageMeta';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ContentType } from '@/api/types';
 import { FilterBar } from '@/filters/FilterBar';
 import { FilterSheet } from '@/filters/FilterSheet';
 import { activeCount, EMPTY_FILTERS } from '@/filters/filters';
 import { useFilteredCatalog } from '@/filters/useFilteredCatalog';
+
+import { gridSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 
 import { Button } from './Button';
 import { CatalogGrid } from './CatalogGrid';
@@ -22,6 +25,8 @@ export function CatalogScreen({ type, title }: { type: ContentType; title: strin
     if (genre) c.setFilters({ ...EMPTY_FILTERS, genres: [genre] });
   }, [genre]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = c.query;
+  // Movies/series grids mirror to a connected TV as they load and filter.
+  useUiSync(useMemo(() => gridSyncUi(title, c.items), [title, c.items]));
   const filtering = activeCount(c.filters) > 0;
 
   return (

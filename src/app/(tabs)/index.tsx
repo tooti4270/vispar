@@ -19,6 +19,8 @@ import { useDragScroll } from '@/hooks/useDragScroll';
 import { continueWatching, libraryStore, useFavorites, useProgressMap } from '@/library/store';
 import { recommend } from '@/lib/recommend';
 import { settingsStore } from '@/settings/store';
+import { homeSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 import { useTheme } from '@/theme/ThemeProvider';
 import { isDesktopApp } from '@/update/target';
 
@@ -66,6 +68,22 @@ export default function Home() {
     [genres, both],
   );
   const phone = bp === 'phone' || bp === 'tablet';
+
+  // Mirror the same rails (same order/toggles) to a connected TV; capped in the builder.
+  const syncUi = useMemo(
+    () =>
+      homeSyncUi([
+        ...(sections.continueWatching && cont.length ? [{ title: 'ادامه‌ی تماشا', items: cont.map((p) => p.poster) }] : []),
+        ...(picks.length ? [{ title: 'پیشنهاد برای تو', items: picks }] : []),
+        ...(sections.myList && myList.length ? [{ title: 'لیست من', items: myList }] : []),
+        ...(sections.movies ? [{ title: 'تازه‌ترین فیلم‌ها', items: movieList }] : []),
+        ...(sections.series ? [{ title: 'سریال‌های جدید', items: seriesList }] : []),
+        ...(sections.topRated && topRated.length >= 4 ? [{ title: 'برترین‌ها از نظر IMDb', items: topRated }] : []),
+        ...(sections.genres ? genreRails.map((r) => ({ title: r.g, items: r.items })) : []),
+      ]),
+    [sections, cont, picks, myList, movieList, seriesList, topRated, genreRails],
+  );
+  useUiSync(syncUi);
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: phone ? insets.top : 0, paddingBottom: 40 }}>

@@ -7,6 +7,7 @@ import { isAppLocked } from '@/lock/store';
 import { createPersistedStore } from '@/lib/persist';
 
 import { CAST_PORT, castNative } from './native';
+import { sanitizeSyncUi, syncKey, type SyncUi } from './sync';
 
 /**
  * Phone ↔ TV remote over the home Wi-Fi. No backend: the TV app runs a TCP server
@@ -39,6 +40,8 @@ export type CastSnapshot = {
   queue: QueueItem[];
   suggestions: QueueItem[];
   discovered: { host: string; name: string; port: number }[];
+  /** TV side: what the owner phone is showing, rendered natively on /synced. */
+  syncUi: SyncUi | null;
   error: string | null;
 };
 
@@ -53,7 +56,7 @@ const persisted = createPersistedStore<{ code: string; remembered: string[]; las
 
 let snap: CastSnapshot = {
   role: 'idle', tvCode: '', tvIp: null, peers: [], connectedTo: null, isOwner: false,
-  state: null, queue: [], suggestions: [], discovered: [], error: null,
+  state: null, queue: [], suggestions: [], discovered: [], error: null, syncUi: null,
 };
 const listeners = new Set<() => void>();
 function set(patch: Partial<CastSnapshot>) {
@@ -62,6 +65,16 @@ function set(patch: Partial<CastSnapshot>) {
 }
 export const useCast = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => snap);
 export const castSnapshot = () => snap;
+const subscribeCast = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+/** True only on the owner phone while connected: the one device allowed to drive UI sync / play-on-TV. */
+export const useIsCastOwner = () =>
+  useSyncExternalStore(subscribeCast, () => snap.role === 'phone' && !!snap.connectedTo && snap.isOwner);
+
+/** Current route, fed from _layout, so TV-side sync knows whether it may navigate. */
+let castPathname = '/';
+export function setCastPathname(pathname: string) {
+  castPathname = pathname;
+}
 
 type Msg = { t: string; [k: string]: unknown };
 const encode = (m: Msg) => JSON.stringify(m);
@@ -75,7 +88,15 @@ export type PlayerHandler = {
 let playerHandler: PlayerHandler | null = null;
 export function registerCastPlayer(h: PlayerHandler | null) {
   playerHandler = h;
-  if (snap.role === 'tv') broadcastState();
+  if (snap.role !== 'tv') return;
+  broadcastState();
+  if (!h && snap.syncUi) {
+    // Film closed while the phone still mirrors a screen: return to it. Delayed and
+    // re-checked so an episode-to-episode player replace (unregister + register) is not yanked.
+    setTimeout(() => {
+      if (!playerHandler && snap.syncUi && castPathname !== '/synced' && castPathname !== '/player') router.navigate('/synced');
+    }, 300);
+  }
 }
 function broadcastState() {
   const n = castNative();
@@ -128,10 +149,16 @@ export async function startTvReceiver() {
     n.addListener('onMessage', (e: { peerId: string; data: string }) => onTvMessage(e.peerId, e.data));
     n.addListener('onPeer', (e: { peerId: string; connected: boolean }) => {
       if (!e.connected) {
+        const wasOwner = snap.peers.find((p) => p.id === e.peerId)?.owner ?? false;
         const peers = snap.peers.filter((p) => p.id !== e.peerId);
         // Promote the next phone to owner when the owner leaves.
         if (peers.length && !peers.some((p) => p.owner)) peers[0] = { ...peers[0], owner: true };
-        set({ peers });
+        // The mirror belongs to the owner: when they leave, the TV is standalone again
+        // (a promoted guest starts driving sync only with their own next descriptor).
+        if (wasOwner) {
+          set({ peers, syncUi: null });
+          if (castPathname === '/synced') router.navigate('/');
+        } else set({ peers });
         broadcastState();
       }
     });
@@ -170,11 +197,14 @@ function onTvMessage(peerId: string, data: string) {
     return;
   }
   if (!peer) return; // not paired: ignore everything else
+  // UI sync is ambient: while locked, drop it silently rather than toasting the phone
+  // on every screen it browses. The gate itself is unchanged (no PIN = never locked).
+  if (isAppLocked() && m.t === 'ui') return;
   if (isAppLocked() && m.t !== 'suggest' && m.t !== 'vote') {
     void n.sendTo(peerId, encode({ t: 'denied', kind: 'locked', reason: 'تلویزیون قفل است؛ اول قفل برنامه را باز کنید' }));
     return;
   }
-  const ownerOnly = ['cmd', 'play', 'queueAdd', 'queuePlay', 'search', 'touch', 'message'];
+  const ownerOnly = ['cmd', 'play', 'queueAdd', 'queuePlay', 'search', 'touch', 'message', 'ui'];
   if (ownerOnly.includes(m.t) && !peer.owner) {
     void n.sendTo(peerId, encode({ t: 'denied', kind: 'guest', reason: 'فقط صاحب ریموت می‌تواند کنترل کند؛ می‌توانید پیشنهاد بدهید' }));
     return;
@@ -232,6 +262,21 @@ function onTvMessage(peerId: string, data: string) {
     case 'message':
       toast(String(m.text ?? ''), 'check');
       break;
+    case 'ui': {
+      // Untrusted LAN payload: sanitize/cap before storing or rendering anything.
+      const ui = sanitizeSyncUi(m.ui);
+      if (!ui) {
+        if (snap.syncUi) set({ syncUi: null });
+        if (castPathname === '/synced') router.navigate('/');
+        break;
+      }
+      // Stable reference: an identical descriptor must not re-render the synced screen.
+      if (syncKey(ui) !== syncKey(snap.syncUi)) set({ syncUi: ui });
+      // Never yank the TV out of a playing film; the descriptor is stored and the
+      // player-close path above returns to /synced when playback ends.
+      if (!playerHandler && castPathname !== '/synced' && castPathname !== '/player') router.navigate('/synced');
+      break;
+    }
   }
   broadcastState();
 }
@@ -304,6 +349,8 @@ export async function connectToTv(host: string, name: string, code: string, phon
 
 export function disconnectFromTv() {
   const n = castNative();
+  // Let the TV drop the mirror and return to standalone before the socket goes away.
+  if (n && phonePeerId && snap.isOwner) void n.sendTo(phonePeerId, encode({ t: 'ui', ui: null }));
   if (n && phonePeerId) void n.disconnect(phonePeerId);
   phonePeerId = null;
   set({ connectedTo: null, state: null, isOwner: false, error: null });

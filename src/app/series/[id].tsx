@@ -25,11 +25,14 @@ import { useLayout } from '@/hooks/useLayout';
 import { isFinished, lastEpisodeOf, progressKey, useProgressMap } from '@/library/store';
 import { formatBytes } from '@/downloads/queue';
 import { fetchFileSize } from '@/lib/fileSize';
-import { faNum, isStreamOnly } from '@/lib/format';
+import { faNum, isStreamOnly, shortQuality } from '@/lib/format';
 import { appPlatform } from '@/lib/platform';
 import { pickSource } from '@/lib/sources';
 import { getSettings, type QualityPref } from '@/settings/store';
 import { useTheme } from '@/theme/ThemeProvider';
+import { castSend, useIsCastOwner } from '@/cast/store';
+import { detailSyncUi } from '@/cast/sync';
+import { useUiSync } from '@/cast/useUiSync';
 
 export default function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -84,6 +87,21 @@ export default function SeriesScreen() {
       alive = false;
     };
   }, [selectMode, selected, batchQuality, seasonIdx, seasons.data]);
+
+  const castOwner = useIsCastOwner();
+  // Mirror this series (and the season being browsed) to a connected TV.
+  useUiSync(
+    useMemo(() => {
+      const show = q.data;
+      if (!show) return null;
+      const list = seasons.data ?? [];
+      return detailSyncUi(show, {
+        qualities: (list[seasonIdx]?.episodes[0]?.sources ?? []).map((s) => shortQuality(s.quality) || s.quality),
+        episodes: list.map((season, i) => ({ season: i, titles: season.episodes.map((ep) => ep.title) })),
+        selectedSeason: seasonIdx,
+      });
+    }, [q.data, seasons.data, seasonIdx]),
+  );
 
   // Open on the season the user was last watching.
   useEffect(() => setSeasonIdx(last?.episode?.seasonIndex ?? 0), [seriesId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -168,7 +186,8 @@ export default function SeriesScreen() {
         poster={show}
         extraMeta={extraMeta}
         actions={
-          target ? (
+          <>
+            {target ? (
             <Button
               label={target.label}
               icon="play"
@@ -182,7 +201,22 @@ export default function SeriesScreen() {
             />
           ) : seasons.isLoading ? (
             <Button label="در حال بارگذاری قسمت‌ها" icon="play" size="lg" loading style={{ flexGrow: 1 }} />
-          ) : null
+          ) : null}
+            {castOwner ? (
+            <Button
+              label="پخش روی تلویزیون"
+              icon="tv"
+              variant="surface"
+              size="lg"
+              onPress={() =>
+                castSend({
+                  t: 'play',
+                  req: { type: 'serie', id: show.id, title: show.title, s: target?.s ?? seasonIdx, e: target?.e ?? 0 },
+                })
+              }
+            />
+            ) : null}
+          </>
         }
       >
         {seasons.isLoading ? (
