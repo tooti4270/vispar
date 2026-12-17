@@ -75,7 +75,9 @@ export function LockGate() {
   useEffect(() => {
     void lockStore.ready.then(() => {
       setReady(true);
-      if (isPinSet()) setLocked(true); setAppLocked(true);
+      // Only a configured PIN locks anything. The unconditional setAppLocked(true)
+      // here made cast commands report «تلویزیون قفل است» on TVs with no PIN at all.
+      if (isPinSet()) { setLocked(true); setAppLocked(true); }
     });
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background' && isPinSet()) {

@@ -12,7 +12,7 @@ vi.mock('expo-crypto', async () => {
   };
 });
 
-import { hashPin, isPinSet, isValidPin, removePin, setPin, verifyPin } from '@/lock/store';
+import { hashPin, isAppLocked, isPinSet, isValidPin, removePin, setAppLocked, setPin, verifyPin } from '@/lock/store';
 
 describe('PIN lock', () => {
   it('accepts 4-8 digits only', () => {
@@ -31,5 +31,15 @@ describe('PIN lock', () => {
     removePin();
     expect(isPinSet()).toBe(false);
     expect(await verifyPin('4321')).toBe(false);
+  });
+  it('no PIN configured = never locked, even if the flag was set (cast gate)', async () => {
+    removePin();
+    setAppLocked(true); // the old LockGate bug set this unconditionally at launch
+    expect(isAppLocked()).toBe(false);
+    await setPin('4321');
+    expect(isAppLocked()).toBe(true);
+    setAppLocked(false);
+    expect(isAppLocked()).toBe(false);
+    removePin();
   });
 });

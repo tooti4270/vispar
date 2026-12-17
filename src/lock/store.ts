@@ -51,4 +51,6 @@ export function removePin() {
 /** True while the PIN gate is showing; cast commands must not bypass it. */
 let appLocked = false;
 export const setAppLocked = (v: boolean) => { appLocked = v; };
-export const isAppLocked = () => appLocked;
+/** Locked only counts when a PIN is actually configured: with no PIN there is
+ *  nothing to unlock, so gates (e.g. cast commands) must not block. */
+export const isAppLocked = () => appLocked && isPinSet();
