@@ -16,10 +16,17 @@ describe('player gestures', () => {
     expect(gestureMode(5, -60, 700, 800)).toBe('volume');
     expect(gestureMode(5, 60, 100, 800)).toBe('brightness');
   });
-  it('seek target scales with drag and clamps', () => {
-    expect(seekTarget(600, 400, 800, 3600)).toBe(1500);
-    expect(seekTarget(600, -400, 800, 3600)).toBe(0);
-    expect(seekTarget(3500, 800, 800, 3600)).toBe(3599);
+  it('seek target is MX-style: full width ~100s whatever the duration', () => {
+    // Ali: the old half-duration mapping jumped minutes per centimetre on long films.
+    expect(seekTarget(3600, 800, 800, 7200) - 3600).toBeCloseTo(100, -1);
+    expect(seekTarget(900, 800, 800, 1800) - 900).toBeCloseTo(100, -1);
+    const quarter = seekTarget(3600, 200, 800, 7200) - 3600;
+    expect(quarter).toBeGreaterThan(15);
+    expect(quarter).toBeLessThan(30);
+    // No leap when the gesture locks in at the threshold.
+    expect(seekTarget(3600, 24, 800, 7200)).toBe(3600);
+    expect(seekTarget(50, -800, 800, 3600)).toBe(0);
+    expect(seekTarget(3590, 800, 800, 3600)).toBe(3599);
     expect(seekTarget(600, 400, 800, 0)).toBe(600);
   });
   it('vertical value clamps 0..1, up increases', () => {

@@ -125,7 +125,7 @@ function MenuRow({ label, sub, selected, preferred, onPress }: { label: string; 
       accessibilityState={{ selected: !!selected }}
       {...(preferred ? ({ hasTVPreferredFocus: true } as object) : {})}
       ringRadius={12}
-      style={{ minHeight: 48, paddingHorizontal: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: selected ? 'rgba(255,255,255,0.1)' : 'transparent' }}
+      style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: selected ? 'rgba(255,255,255,0.1)' : 'transparent' }}
     >
       <View style={{ flex: 1 }}>
         <Text size={14} weight={selected ? 800 : 600} color="#F4F1EA">
@@ -813,7 +813,7 @@ export default function PlayerScreen() {
         if (g.mode === 'seek') {
           g.target = seekTarget(g.startPos, gs.dx, live.current.width, live.current.duration);
           const delta = Math.round(g.target - g.startPos);
-          setGestureHud({ mode: 'seek', text: `${delta >= 0 ? '+' : '−'}${faNum(Math.abs(delta))} ثانیه · ${faClock(g.target)}` });
+          setGestureHud({ mode: 'seek', text: `${delta >= 0 ? '+' : '−'}${faClock(Math.abs(delta))} · ${faClock(g.target)}` });
         } else if (g.mode === 'volume') {
           const v = verticalValue(g.startVolume, gs.dy);
           player.volume = v;
@@ -843,7 +843,8 @@ export default function PlayerScreen() {
           return;
         }
         if (g.mode === 'seek') {
-          seekTo(g.target);
+          // Dragged back to (near) the start = cancel, MX-Player style.
+          if (Math.abs(g.target - g.startPos) >= 2) seekTo(g.target);
           poke();
         } else if (!g.moved && Math.abs(gs.dx) < 8 && Math.abs(gs.dy) < 8) {
           onTap(e.nativeEvent.locationX >= live.current.width / 2 ? 'r' : 'l');
@@ -1139,18 +1140,27 @@ export default function PlayerScreen() {
         <View
           style={{
             position: 'absolute',
-            bottom: bottom + 110,
+            // Anchor inside the screen in both orientations. The old bottom anchor +
+            // fixed 360dp height put half the panel above the top edge in landscape
+            // (Ali: «منو سه نقطه نصفش زیر صفحه اس»). Short screens anchor from the
+            // top, under the title bar; tall screens keep the bottom anchor. Either
+            // way maxHeight is capped to the space between title and control bars,
+            // and the list scrolls inside.
+            ...(screenH < 520 ? { top: top + 52 } : { bottom: bottom + 110 }),
             [isWeb || isWide ? 'right' : 'left']: side,
             width: Math.min(320, width - 32),
-            maxHeight: 360,
+            maxHeight: Math.max(160, screenH - top - 52 - (bottom + 110)),
             borderRadius: 18,
-            backgroundColor: 'rgba(17,17,24,0.97)',
+            // Fully opaque: a translucent panel let the title ghost through behind it.
+            backgroundColor: '#111118',
             borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.1)',
+            borderColor: 'rgba(255,255,255,0.14)',
             padding: 8,
+            zIndex: 50,
+            elevation: 24,
           }}
         >
-          <ScrollView>
+          <ScrollView showsVerticalScrollIndicator contentContainerStyle={{ paddingVertical: 2 }}>
             {menu === 'speed'
               ? SPEEDS.map((r) => (
                   <MenuRow
