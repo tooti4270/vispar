@@ -27,11 +27,11 @@ import { openExternalSheet } from '@/external/sheet';
 import { useLayout } from '@/hooks/useLayout';
 import { useRemote } from '@/hooks/useRemote';
 import { canResume, getProgress, progressKey, saveProgress, snapshot } from '@/library/store';
-import { faClock, faNum, shortQuality, isStreamOnly, qualityLabel } from '@/lib/format';
+import { faClock, faNum, shortQuality, isStreamOnly, qualityLabel, qualityRank } from '@/lib/format';
 import { liftLabel, liftPx, stepLift, SUBTITLE_LIFTS } from '@/lib/subtitlePosition';
 import { canPlayInApp, containerLabel, containerOf, likelyUnsupportedOn } from '@/lib/containers';
 import { appPlatform } from '@/lib/platform';
-import { pickSource, sortSources } from '@/lib/sources';
+import { candidatesFor, pickSource, sortSources } from '@/lib/sources';
 import { SeekBar } from '@/player/SeekBar';
 import { shouldShowSkipIntro } from '@/player/skipIntro';
 import { gestureMode, seekTarget, verticalValue, type GestureMode } from '@/player/gestures';
@@ -55,6 +55,15 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const FIT_NEXT = { contain: 'cover', cover: 'fill', fill: 'contain' } as const;
 const FIT_LABEL = { contain: 'اصلی', cover: 'پر کردن', fill: 'کشیده' } as const;
+/** Persian/Arabic letter normalization for dialogue search (yeh, kaf, teh marbuta, diacritics). */
+const normFa = (s: string) => s.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ه').replace(/[ً-ٰٟ]/g, '').replace(/\s+/g, ' ');
+
+/** Sleep timer lives outside the component: autoplay-next remounts the player screen. */
+let sleepTimerAt: number | null = null;
+let sleepTimerEpisodeEnd = false;
+/** Brightness before the player first touched it, restored on unmount. */
+let originalBrightness: number | null = null;
+
 type Menu = null | 'quality' | 'speed' | 'more' | 'subtitles' | 'subStyle' | 'subSearch' | 'sleep' | 'bookmarks' | 'dialogue';
 
 const SUB_SIZES: [SubtitleSize, string][] = [
@@ -82,13 +91,15 @@ function CtrlButton({ icon, label, onPress, size = 48, iconSize = 24, filled }: 
   );
 }
 
-function PillButton({ icon, text, label, onPress }: { icon: IconName; text: string; label: string; onPress: () => void }) {
+function PillButton({ icon, text, label, onPress }: { icon: IconName; text?: string; label: string; onPress: () => void }) {
   return (
     <Focusable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} ringRadius={12} style={{ height: 40, paddingHorizontal: 10, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Icon name={icon} size={20} color="#F4F1EA" />
-      <Text size={13} weight={700} color="#F4F1EA">
-        {text}
-      </Text>
+      {text ? (
+        <Text size={13} weight={700} color="#F4F1EA">
+          {text}
+        </Text>
+      ) : null}
     </Focusable>
   );
 }
@@ -131,6 +142,22 @@ function MenuRow({ label, sub, selected, preferred, onPress }: { label: string; 
 export default function PlayerScreen() {
   // Keep the screen on while playing. On web the wake lock may not be active yet when we leave
   // (and some browsers refuse it), so both calls swallow their errors instead of surfacing them.
+  useEffect(() => {
+    // Restore the pre-player brightness when leaving, whatever cinema/gestures did.
+    return () => {
+      if (originalBrightness !== null && Platform.OS !== 'web') {
+        const restore = originalBrightness;
+        originalBrightness = null;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const Brightness = require('expo-brightness') as typeof import('expo-brightness');
+          Brightness.setBrightnessAsync(restore).catch(() => {});
+        } catch {
+          // Native module absent.
+        }
+      }
+    };
+  }, []);
   useEffect(() => {
     const tag = 'vispar-player';
     activateKeepAwakeAsync(tag).catch(() => {});
@@ -368,6 +395,7 @@ export default function PlayerScreen() {
   }, [currentTime, duration]);
   const save = useCallback(() => {
     if (!ctx.poster || !lastDur.current) return;
+    if (type === 'serie' && !ctx.episode) return; // would save under the wrong key
     const position = lastPos.current;
     // Never let a fresh start (or a released player reporting ~0) erase a real saved spot.
     if (position < 3) return;
@@ -379,7 +407,7 @@ export default function PlayerScreen() {
       position,
       duration: lastDur.current,
     });
-  }, [ctx.poster, ctx.episode]);
+  }, [ctx.poster, ctx.episode, type]);
   const lastSaved = useRef(0);
   useEffect(() => {
     if (Math.abs(currentTime - lastSaved.current) >= 5) {
@@ -470,14 +498,17 @@ export default function PlayerScreen() {
   useEffect(() => {
     try {
       player.staysActiveInBackground = backgroundAudio;
+      player.showNowPlayingNotification = backgroundAudio;
     } catch {
       // Web player has no background mode.
     }
   }, [player, backgroundAudio]);
 
   // ---------- sleep timer ----------
-  const [sleepAt, setSleepAt] = useState<number | null>(null);
-  const [sleepAtEpisodeEnd, setSleepAtEpisodeEnd] = useState(false);
+  const [sleepAt, setSleepAtState] = useState<number | null>(sleepTimerAt);
+  const [sleepAtEpisodeEnd, setSleepAtEpisodeEndState] = useState(sleepTimerEpisodeEnd);
+  const setSleepAt = (v: number | null) => { sleepTimerAt = v; setSleepAtState(v); };
+  const setSleepAtEpisodeEnd = (v: boolean) => { sleepTimerEpisodeEnd = v; setSleepAtEpisodeEndState(v); };
   useEffect(() => {
     if (!sleepAt) return;
     const t = setInterval(() => {
@@ -502,6 +533,7 @@ export default function PlayerScreen() {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const Brightness = require('expo-brightness') as typeof import('expo-brightness');
           brightness = await Brightness.getBrightnessAsync();
+          if (originalBrightness === null) originalBrightness = brightness;
           await Brightness.setBrightnessAsync(0.12);
         } catch {
           // Brightness unavailable; volume + subtitles still apply.
@@ -543,7 +575,8 @@ export default function PlayerScreen() {
     if (!autoQuality || effectiveStatus !== 'loading' || !playedOnce.current || !current) return;
     const t = setTimeout(() => {
       if (Date.now() - lastAutoSwitch.current < 60_000) return;
-      const sorted = sortSources(sources);
+      if (!player.playing) return; // never override a user pause / sleep timer
+      const sorted = sortSources(candidatesFor(sources, appPlatform())).filter((s) => qualityRank(s.quality) > 0 && canPlayInApp(s, appPlatform()));
       const idx = sorted.findIndex((s) => s.url === current.url);
       const lower = idx >= 0 ? sorted[idx + 1] : undefined;
       if (!lower) return;
@@ -561,7 +594,7 @@ export default function PlayerScreen() {
   const [bookmarkNote, setBookmarkNote] = useState('');
   const [dialogueQuery, setDialogueQuery] = useState('');
   const dialogueHits = dialogueQuery.trim().length >= 2
-    ? subs.cues.filter((c) => c.lines.join(' ').includes(dialogueQuery.trim())).slice(0, 30)
+    ? subs.cues.filter((c) => normFa(c.lines.join(' ')).includes(normFa(dialogueQuery.trim()))).slice(0, 30)
     : [];
 
   // ---------- fullscreen & orientation ----------
@@ -675,8 +708,8 @@ export default function PlayerScreen() {
     prevRate: number | null;
     moved: boolean;
   }>({ mode: 'none', startX: 0, startPos: 0, startVolume: 1, startBrightness: 0.5, target: 0, longTimer: null, prevRate: null, moved: false });
-  const live = useRef({ width, duration, menu, visible, isPlaying, locked, isTV });
-  live.current = { width, duration, menu, visible, isPlaying, locked, isTV };
+  const live = useRef({ width, duration, menu, visible, isPlaying, locked, isTV, skip });
+  live.current = { width, duration, menu, visible, isPlaying, locked, isTV, skip };
 
   const onTap = useCallback(
     (side: 'l' | 'r') => {
@@ -688,7 +721,7 @@ export default function PlayerScreen() {
       const now = Date.now();
       if (lastTap.current && now - lastTap.current.t < 280 && lastTap.current.side === side) {
         lastTap.current = null;
-        seekBy(side === 'r' ? 10 : -10);
+        seekBy(side === 'r' ? live.current.skip : -live.current.skip);
         setFlash(side);
         setTimeout(() => setFlash(null), 450);
         return;
@@ -724,7 +757,10 @@ export default function PlayerScreen() {
             // eslint-disable-next-line @typescript-eslint/no-require-imports
             const Brightness = require('expo-brightness') as typeof import('expo-brightness');
             Brightness.getBrightnessAsync()
-              .then((b) => (g.startBrightness = b))
+              .then((b) => {
+                g.startBrightness = b;
+                if (originalBrightness === null) originalBrightness = b;
+              })
               .catch(() => {});
           } catch {
             // Brightness unavailable: vertical-left drag becomes a no-op, volume still works.
@@ -740,6 +776,7 @@ export default function PlayerScreen() {
       },
       onPanResponderMove: (_e, gs) => {
         const g = gesture.current;
+        if (Math.max(Math.abs(gs.dx), Math.abs(gs.dy)) > 8) g.moved = true;
         if (live.current.locked) return;
         if (Math.max(Math.abs(gs.dx), Math.abs(gs.dy)) > 8) {
           g.moved = true;
@@ -823,6 +860,7 @@ export default function PlayerScreen() {
   /** The container is the likely reason a failure happened here (MKV on iOS): say so on the error screen. */
   const containerRisk = !!current && likelyUnsupportedOn(current, appPlatform());
   const big = isTV || isWide;
+  const narrow = width < 560;
   const side = Math.max(insets.left, insets.right, 16);
   const top = Math.max(insets.top, 12);
   const bottom = Math.max(insets.bottom, 12);
@@ -881,7 +919,7 @@ export default function PlayerScreen() {
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, [flash === 'r' ? 'right' : 'left']: 0, width: '35%', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' }}>
           <Icon name={flash === 'r' ? 'forward' : 'rewind'} size={34} color="#F4F1EA" />
           <Text size={13} weight={700} color="#F4F1EA">
-            {faNum(10)} ثانیه
+            {faNum(skip)} ثانیه
           </Text>
         </View>
       ) : null}
@@ -965,20 +1003,20 @@ export default function PlayerScreen() {
             />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, direction: 'ltr' }}>
               <CtrlButton icon={muted ? 'mute' : 'volume'} label={muted ? 'صدا روشن' : 'بی‌صدا'} onPress={() => (player.muted = !player.muted)} size={44} iconSize={22} />
-              {ctx.next ? <PillButton icon="next" text="قسمت بعد" label="قسمت بعد" onPress={goNext} /> : null}
+              {ctx.next ? <PillButton icon="next" text={narrow ? undefined : 'قسمت بعد'} label="قسمت بعد" onPress={goNext} /> : null}
               <View style={{ flex: 1 }} />
-              <PillButton icon="gauge" text={faNum(`${playbackRate}x`)} label="سرعت پخش" onPress={() => setMenu(menu === 'speed' ? null : 'speed')} />
-              {current ? <PillButton icon="layers" text={shortQuality(current.quality) || 'کیفیت'} label="کیفیت" onPress={() => setMenu(menu === 'quality' ? null : 'quality')} /> : null}
+              <PillButton icon="gauge" text={narrow ? undefined : faNum(`${playbackRate}x`)} label="سرعت پخش" onPress={() => setMenu(menu === 'speed' ? null : 'speed')} />
+              {current ? <PillButton icon="layers" text={narrow ? undefined : shortQuality(current.quality) || 'کیفیت'} label="کیفیت" onPress={() => setMenu(menu === 'quality' ? null : 'quality')} /> : null}
               <PillButton
                 icon="subtitles"
-                text={subtitleLabel}
+                text={narrow ? undefined : subtitleLabel}
                 label="زیرنویس"
                 onPress={() => setMenu(menu === 'subtitles' ? null : 'subtitles')}
               />
               {!isTV ? (
                 <PillButton
                   icon="fullscreen"
-                  text={fit === 'cover' ? 'پر کردن' : 'اصلی'}
+                  text={narrow ? undefined : fit === 'cover' ? 'پر کردن' : 'اصلی'}
                   label={fit === 'cover' ? 'نمای اصلی' : 'پر کردن صفحه'}
                   onPress={() => {
                     const next = fit === 'cover' ? 'contain' : 'cover';
@@ -1221,7 +1259,7 @@ export default function PlayerScreen() {
                       key="add"
                       label={`نشانه کردن ${faClock(currentTime)}`}
                       onPress={() => {
-                        if (!key) return;
+                        if (!key || (type === 'serie' && !ctx.episode)) { toast('هنوز قسمت مشخص نشده', 'alert'); return; }
                         addBookmark({ key, title, episodeLabel: ctx.subtitle || undefined, position: Math.floor(currentTime), note: bookmarkNote.trim() });
                         setBookmarkNote('');
                         toast('نشانه ذخیره شد', 'check');

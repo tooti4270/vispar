@@ -162,7 +162,7 @@ async function fetchSubtitleAlongside(item: DownloadItem, localUri: string): Pro
   const candidates = [item.subtitleUrl, `${base}.fa.srt`, `${base}.srt`, `${base}.fa.vtt`].filter(Boolean) as string[];
   for (const url of candidates) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
       if (!res.ok) continue;
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length < 20 || bytes.length > 5_000_000) continue;
@@ -172,7 +172,7 @@ async function fetchSubtitleAlongside(item: DownloadItem, localUri: string): Pro
       for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
       const target = localUri.replace(/\.[a-z0-9]{2,5}$/i, '.fa.srt');
       await f.writeAsStringAsync(target, btoa(bin), { encoding: f.EncodingType.Base64 });
-      patch(item.id, { subtitleLocalUri: target });
+      if (downloadsStore.get().items.some((i) => i.id === item.id)) patch(item.id, { subtitleLocalUri: target });
       return;
     } catch {
       // No subtitle beside this file; the download itself is unaffected.
@@ -543,7 +543,6 @@ async function runSingle(item: DownloadItem, localUri: string, run: ActiveRun): 
     }
     patch(item.id, { status: 'done', localUri: result.uri, downloadedBytes: size, totalBytes: size, resumeData: null, speedBps: null, segments: null });
     void fetchSubtitleAlongside(item, result.uri);
-    void fetchSubtitleAlongside(item, localUri);
     toast(`دانلود «${item.title}» تمام شد`, 'download');
   } catch {
     if (!run.stop) {

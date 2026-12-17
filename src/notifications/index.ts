@@ -66,12 +66,27 @@ export async function notifyLocal(msg: LocalNotice): Promise<boolean> {
     }
     const n = loadNative();
     if (!n) return false;
+    // iOS attachments need a LOCAL file URL; a remote poster URL is silently dropped.
+    let posterFile: string | undefined;
+    if (Platform.OS === 'ios' && msg.image) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const FS = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+        if (FS.cacheDirectory) {
+          const target = `${FS.cacheDirectory}vispar-poster-${Date.now()}.jpg`;
+          const dl = await FS.downloadAsync(msg.image, target);
+          if (dl.status === 200) posterFile = dl.uri;
+        }
+      } catch {
+        // Poster is decoration; the notification still goes out without it.
+      }
+    }
     await n.scheduleNotificationAsync({
       content: {
         title: msg.title,
         body: msg.body,
         data: { url: msg.url ?? '/' },
-        ...(Platform.OS === 'ios' && msg.image ? { attachments: [{ url: msg.image, identifier: 'poster', type: null }] } : {}),
+        ...(posterFile ? { attachments: [{ url: posterFile, identifier: 'poster', type: null }] } : {}),
       },
       trigger: Platform.OS === 'android' ? { channelId: 'news' } : null,
     });
