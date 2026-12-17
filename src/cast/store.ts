@@ -197,6 +197,9 @@ function onTvMessage(peerId: string, data: string) {
     return;
   }
   if (!peer) return; // not paired: ignore everything else
+  // UI sync is ambient: while locked, drop it silently rather than toasting the phone
+  // on every screen it browses. The gate itself is unchanged (no PIN = never locked).
+  if (isAppLocked() && m.t === 'ui') return;
   if (isAppLocked() && m.t !== 'suggest' && m.t !== 'vote') {
     void n.sendTo(peerId, encode({ t: 'denied', kind: 'locked', reason: 'تلویزیون قفل است؛ اول قفل برنامه را باز کنید' }));
     return;

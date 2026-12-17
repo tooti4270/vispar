@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { memo } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -26,7 +27,7 @@ import { radius } from '@/theme/tokens';
  * here cannot loop back to the phone.
  */
 
-function SyncCard({ item, width, selected, preferred }: { item: SyncItem; width: number; selected?: boolean; preferred?: boolean }) {
+const SyncCard = memo(function SyncCard({ item, width, selected, preferred }: { item: SyncItem; width: number; selected?: boolean; preferred?: boolean }) {
   const { colors } = useTheme();
   const meta = joinMeta(faYear(item.year), item.imdb ? `IMDb ${faScore(item.imdb)}` : null, item.type === 'serie' ? 'سریال' : null);
   return (
@@ -52,7 +53,7 @@ function SyncCard({ item, width, selected, preferred }: { item: SyncItem; width:
       ) : null}
     </Focusable>
   );
-}
+});
 
 function Header({ title }: { title: string }) {
   const { colors } = useTheme();
@@ -211,6 +212,12 @@ function DetailSync({ ui }: { ui: Extract<SyncUi, { kind: 'detail' }> }) {
   );
 }
 
+/** Memoized on the descriptor reference: the cast snapshot changes every second with
+ *  player state, but an unchanged syncUi must not re-render rails on a weak TV. */
+const SyncedBody = memo(function SyncedBody({ ui }: { ui: SyncUi }) {
+  return ui.kind === 'home' ? <HomeSync ui={ui} /> : ui.kind === 'grid' ? <GridSync ui={ui} /> : <DetailSync ui={ui} />;
+});
+
 export default function Synced() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -227,7 +234,7 @@ export default function Synced() {
   }
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: insets.top + 20, paddingBottom: 48 }}>
-      {syncUi.kind === 'home' ? <HomeSync ui={syncUi} /> : syncUi.kind === 'grid' ? <GridSync ui={syncUi} /> : <DetailSync ui={syncUi} />}
+      <SyncedBody ui={syncUi} />
     </ScrollView>
   );
 }
